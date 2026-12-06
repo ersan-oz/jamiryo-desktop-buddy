@@ -394,7 +394,10 @@ bool buddy_camera_search_request(unsigned id, unsigned view)
 {
     if (!task || !id || !object_view::valid(view, 500) || !buddy_camera_enabled() || photo_ticket.load()
         || buddy_faces_exclusive_capture() || buddy_ota_busy()) return false;
-    if (view == 1) search_id.store(id);
+    if (view == 1) {
+        unsigned empty = 0;
+        if (!search_id.compare_exchange_strong(empty,id) && empty != id) return false;
+    }
     if (search_id.load() != id) return false;
     const SearchJob job{id, view};
     if (xQueueSend(search_jobs, &job, 0) != pdTRUE) return false;
@@ -403,6 +406,18 @@ bool buddy_camera_search_request(unsigned id, unsigned view)
 bool buddy_camera_search_result(BuddySearchCapture &result)
 {
     return search_results && xQueueReceive(search_results, &result, 0) == pdTRUE;
+}
+bool buddy_camera_search_result_for(unsigned id, BuddySearchCapture &result)
+{
+    BuddySearchCapture next;
+    while (search_results && xQueuePeek(search_results,&next,0)==pdTRUE) {
+        if (id && next.search_id==id) return xQueueReceive(search_results,&result,0)==pdTRUE;
+        // Keep another active owner's result. Wipe only canceled/stale owners.
+        if (next.search_id==search_id.load()) return false;
+        if (xQueueReceive(search_results,&next,0)!=pdTRUE) return false;
+        if (next.frame.jpeg) { std::memset(next.frame.jpeg,0,next.frame.bytes); heap_caps_free(next.frame.jpeg); }
+    }
+    return false;
 }
 void buddy_camera_search_cancel(unsigned id)
 {

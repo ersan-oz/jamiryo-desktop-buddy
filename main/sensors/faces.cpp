@@ -39,8 +39,7 @@ HumanFaceDetect *detector = nullptr;
 HumanFaceFeat *extractor = nullptr;
 std::atomic<bool> storage_ready{false}, enabled{true}, model_ready{false}, enrolling{false};
 std::atomic<unsigned> epoch{0}, scans{0}, errors{0}, writes{0}, saved_count{0}, enrollment_samples{0};
-int64_t next_scan = 0, enrollment_deadline = 0, identify_deadline = 0;
-int64_t next_person_scan = 0;
+int64_t next_scan = 0, next_person_scan = 0, enrollment_deadline = 0, identify_deadline = 0;
 Request identify_request{};
 std::atomic<bool> identify_waiting{false};
 unsigned last_count = 0, stable_count = 0;
@@ -199,7 +198,7 @@ bool self_test()
         if (blank) {
             dl::image::img_t image{blank, 320, 240, dl::image::DL_IMAGE_PIX_TYPE_RGB565BE};
             ok &= detector->run(image).empty(); heap_caps_free(blank);
-            // Real-face accuracy requires a consented, device-local test.
+            // Device-local face accuracy requires consented samples.
         } else ok = false;
     } else ok = false;
     std::memset(static_cast<void *>(test), 0, sizeof(Database)); std::memset(static_cast<void *>(readback), 0, sizeof(Database));

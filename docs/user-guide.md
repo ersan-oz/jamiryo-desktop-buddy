@@ -5,7 +5,7 @@
 Switch on the completed robot using its verified normal power arrangement.
 Allow it to connect to Wi-Fi and Gemini before trying voice conversation. OLED
 eyes and local movement reactions are independent of online AI availability.
-With firmware 1.2.20, automatic head attention follows visible movement rather
+Automatic head attention follows visible movement rather
 than requiring a face. It depends on its saved setting, mounting direction and
 current activity. Keep fingers, cables and objects clear of the rotating head.
 
@@ -57,7 +57,10 @@ Happy, angry, shy and surprised expressions accompany suitable replies. Eyes
 use single, double and slow blinks with varied gaze and small head gestures.
 Local character values and reply emotions influence these gestures; they are
 not battery measurements or a classification of the user's vocal emotion. Being picked up/moved can show local
-`@ @` eyes for about three seconds. Shake, tilt and pickup are approximate IMU
+`> <` eyes for about three seconds; shaking uses the same inward-facing shape.
+The online pickup sentence is deferred during busy turns and can expire. A recent
+prototype report says it did not play; this release does not claim that follow-up
+issue is fixed. Shake, tilt and pickup are approximate IMU
 classifications; sensor thresholds cannot measure exact lift height.
 
 After a period without meaningful interaction, eyes become drowsy, close and
@@ -68,6 +71,30 @@ An online startup greeting is requested once per boot after at least ten seconds
 when connected and quiet. It is skipped if the user/HA has already started a
 conversation or the startup window expires, and is not repeated on reconnect.
 The public greeting follows the configured public persona.
+
+## Object-based idle conversation
+
+After roughly two minutes without meaningful interaction, an awake, connected
+robot can scan left/front/right and ask one short question about an object it
+actually sees. Camera observations must be enabled and the robot must have a
+quiet opportunity. It stays silent if no clear object is visible.
+
+This is one attempt per inactivity episode, not a repeating two-minute alarm.
+A busy/offline attempt can expire; do not expect a delayed comment much later.
+The scan's own motor noise and speech do not re-arm another opener. A new real
+interaction can start another episode. See [idle conversation](idle-conversation.md).
+
+## Voice connection and long pauses
+
+The configured model is Gemini 3.8 Live with Puck. Finished speech is submitted
+as one temporary audio clip; allow the robot to finish its reply before speaking.
+A single clip, including its short lead-in and trailing silence, is limited to
+about 20 seconds. Longer clips are discarded and a shorter request is asked for.
+The robot does not execute the truncated beginning of a long home command.
+
+Session renewal and retries happen automatically. A rejected resumption can
+start a fresh conversation and lose unsaved context. A failed spoken/home request
+is not replayed automatically. [Connection details](live-audio.md).
 
 ## Memory and faces
 
@@ -88,6 +115,8 @@ the intended notification permissions. Select its notification service in the
 robot's setup page if more than one phone is available. The photo path uploads
 to authenticated HA media. Notification acceptance does not guarantee immediate
 phone delivery; remote image loading also needs working HA network access.
+Automatic saving to a phone's gallery uses a separate local Android helper;
+that helper and its signing material are not bundled in this public source.
 
 The optional native HA dashboard sends questions, read-aloud messages and photo
 requests through your existing private HA access, such as Tailscale. Follow the

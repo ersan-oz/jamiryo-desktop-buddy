@@ -30,4 +30,6 @@ jobs:
         with:
           esp_idf_version: v6.0.1
           target: esp32s3
-          command: python scripts/build.py
+          command: |
+            python scripts/test_live_transport.py --output .local/live-transport.o
+            python scripts/build.py

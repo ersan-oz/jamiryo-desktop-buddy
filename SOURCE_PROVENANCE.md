@@ -1,8 +1,15 @@
 # Public snapshot provenance
 
-This repository is a selected source export, updated through the Jamiryo 1.2.14 prototype.
+This repository is a selected source export, updated through the Jamiryo 1.2.45 prototype.
 It starts with a new Git history. The original development directory, runtime
 state and prior private commits are not imported.
+
+The 1.2.45 refresh retains that boundary: only reviewed firmware text and
+operational input instructions are copied. The public persona, generated tones,
+portable host tools, credential registry isolation and malformed-NVS
+acknowledgement guard are retained. Source-only publication does not deploy
+the public fork to the owner's robot. Prototype observations and unfinished
+issues are distinguished in [validation](docs/status.md).
 
 Public-only differences retained from the initial `1.2.9-public1` export:
 

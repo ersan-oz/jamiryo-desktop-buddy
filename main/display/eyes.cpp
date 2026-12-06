@@ -5,6 +5,7 @@
 #include "audio/microphone.h"
 #include "network/gemini_live.h"
 #include "behavior/idle_sleep.h"
+#include "network/idle_scene.h"
 #include "behavior/presence.h"
 #include "servo/head_servo.h"
 #include <algorithm>
@@ -125,14 +126,13 @@ bool renderer_check()
     }
     for (int64_t phase : {0, 160, 480, 1500, 2960}) {
         render_pickup_face(test.data, phase);
-        unsigned left = 0, right = 0; uint32_t hash = 2166136261u;
+        unsigned left = 0, right = 0;
         for (unsigned offset = 0; offset < 1024; ++offset) {
             const unsigned lit = __builtin_popcount(static_cast<unsigned>(test.data[offset]));
             if (offset % 128 < 64) left += lit; else right += lit;
-            hash = (hash ^ test.data[offset]) * 16777619u;
         }
-        if (left < 200 || right != left || test.before != 0x5a || test.after != 0xa5) return false;
-        for (uint32_t other : hashes) if (other == hash) return false;
+        // Pickup intentionally shares the lighter > < shape with Dizzy.
+        if (left < 40 || right != left || test.before != 0x5a || test.after != 0xa5) return false;
     }
     return true;
 }
@@ -167,7 +167,7 @@ void preview_frames()
     render_face(frame, asleep, 0, 4, 1, FaceActivity::Idle, 1000, true);
     emit_preview("asleep", FaceActivity::Idle);
     render_pickup_face(frame, 0);
-    emit_preview("pickup_at_eyes", FaceActivity::Idle);
+    emit_preview("pickup_chevron_eyes", FaceActivity::Idle);
     ESP_LOGI(tag, "OLED_PREVIEW: COMPLETE");
 }
 
@@ -198,7 +198,7 @@ void eyes_task(void *)
     BuddySleepStage previous_sleep = BuddySleepStage::Awake;
     const bool renderer_ok = renderer_check();
     renderer_selftest.store(renderer_ok);
-    ESP_LOGI(tag, "OLED_RENDER_TEST: %s (10 expressions, clipped gaze/blink, floating Zzz, pickup @ @)", renderer_ok ? "PASS" : "FAIL");
+    ESP_LOGI(tag, "OLED_RENDER_TEST: %s (10 expressions, clipped gaze/blink, floating Zzz, pickup > <)", renderer_ok ? "PASS" : "FAIL");
     if (!renderer_ok) { vTaskDelete(nullptr); return; }
     bool blanked = false;
     bool photo_was_active = false;
@@ -292,7 +292,9 @@ void eyes_task(void *)
             BuddyEmotion emotion = presence.emotion;
             FaceActivity activity = current_activity();
             const bool live_face = !emotions_until || now >= emotions_until;
-            const bool sleepy = sleep.stage != BuddySleepStage::Awake && live_face;
+            const bool observing = buddy_idle_scene_active();
+            const bool sleepy = sleep.stage != BuddySleepStage::Awake && live_face && !observing;
+            if (observing && activity == FaceActivity::Idle) emotion = BuddyEmotion::Curious;
             // Short noise can trigger cloud VAD without being real interaction.
             // Keep closed eyes until local sustained speech actually wakes us.
             if (sleepy && sleep.stage == BuddySleepStage::Asleep && activity != FaceActivity::Speaking)

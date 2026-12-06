@@ -38,7 +38,7 @@ public:
     constexpr RoutinePhase phase() const { return phase_; }
     constexpr bool output() const { return phase_ != RoutinePhase::Stopped && phase_ != RoutinePhase::Waiting; }
     constexpr bool tracking() const { return phase_ == RoutinePhase::Track && !paused_; }
-    constexpr RoutinePlan update(int64_t now, bool can_move)
+    constexpr RoutinePlan update(int64_t now, bool can_move, bool settled = true)
     {
         if (phase_ == RoutinePhase::Stopped) return {};
         if (!can_move) {
@@ -54,6 +54,8 @@ public:
                 return {true, target(), static_cast<int>(std::clamp<int64_t>(due_ - now, 300, 2000))};
         }
         if (now < due_) return {};
+        // Slower conditioned PWM may still be completing this sweep leg.
+        if (!settled && phase_ != RoutinePhase::Waiting && phase_ != RoutinePhase::Hold && phase_ != RoutinePhase::Track) return {};
         switch (phase_) {
         case RoutinePhase::Waiting: phase_ = RoutinePhase::Center; due_ = now + 1000; return {true, HeadMotion::center_us, 800};
         case RoutinePhase::Center: phase_ = RoutinePhase::Left; due_ = now + 2100; return {true, HeadMotion::minimum_us, 1800};

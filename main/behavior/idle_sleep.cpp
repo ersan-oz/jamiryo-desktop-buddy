@@ -1,4 +1,5 @@
 #include "idle_sleep.h"
+#include "idle_chat.h"
 #include "presence.h"
 #include "buddy.h"
 #include "audio/microphone.h"
@@ -12,23 +13,42 @@
 namespace {
 constexpr char tag[] = "buddy_idle";
 IdleSleepEngine engine;
+IdleChatEngine idle_chat;
+constexpr bool idle_chat_test_passed = idle_chat_self_test();
 portMUX_TYPE lock = portMUX_INITIALIZER_UNLOCKED;
 int64_t now_ms() { return esp_timer_get_time() / 1000; }
 }
 
 bool buddy_idle_start()
 {
-    const bool passed = idle_sleep_self_test();
+    const bool passed = idle_sleep_self_test() && idle_chat_self_test();
     ESP_LOGI(tag, "IDLE_SLEEP_TEST: %s (timing/wake/once-only/offline/demo-expiry)", passed ? "PASS" : "FAIL");
     buddy_idle_activity();
     ESP_LOGI(tag, "IDLE_SLEEP_POLICY: drowsy_s=120 asleep_s=180 mumble_s=300 mic=always_listening");
     return buddy_presence_start() && passed;
 }
-void buddy_idle_activity()
+void buddy_idle_activity(bool meaningful)
 {
     portENTER_CRITICAL(&lock);
     engine.activity(now_ms());
+    if (meaningful) idle_chat.activity(now_ms());
     portEXIT_CRITICAL(&lock);
+}
+BuddyIdleChatState buddy_idle_chat_state()
+{
+    const int64_t now = now_ms();
+    portENTER_CRITICAL(&lock);
+    const BuddyIdleChatState state{idle_chat_test_passed, idle_chat.due(now), idle_chat.used(),
+        idle_chat.age(now), idle_chat.interactions(), idle_chat.phase(now)};
+    portEXIT_CRITICAL(&lock);
+    return state;
+}
+bool buddy_idle_chat_take(bool ready, bool quiet)
+{
+    portENTER_CRITICAL(&lock);
+    const bool result=idle_chat.take(now_ms(),ready,quiet);
+    portEXIT_CRITICAL(&lock);
+    return result;
 }
 BuddySleepSnapshot buddy_idle_snapshot()
 {

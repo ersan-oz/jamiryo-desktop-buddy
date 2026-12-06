@@ -14,7 +14,8 @@ sequenceDiagram
     participant B as Local behavior & tools
     participant O as Speaker / eyes / servo
     U->>M: Speak
-    M->>G: 16 kHz mono PCM over TLS WebSocket
+    M->>M: Finish and qualify a bounded RAM-only audio clip
+    M->>G: USER audio Part, 16 kHz PCM, turnComplete
     G-->>B: Audio chunks and optional tool calls
     B->>B: Validate tool name, arguments and current state
     B->>O: Queue speech, expression or bounded head motion
@@ -23,7 +24,7 @@ sequenceDiagram
 ```
 
 The ES8311 I²S peripheral is configured for simultaneous input and output, but
-the current microphone pipeline pauses cloud streaming while the speaker is
+the current microphone pipeline pauses microphone upload while the speaker is
 playing and briefly afterward. This avoids self-triggering; it is not an
 acoustic echo canceller. Network audio is buffered and resampled for playback.
 Camera and face work are scheduled to avoid disrupting speech.
@@ -37,10 +38,12 @@ the expression; speech and head motion remain asynchronous.
 
 - BMI270 samples feed a bounded movement/shake/tilt detector. Self-generated
   motor movement and playback are suppressed as event sources where appropriate.
-- Display tasks animate blinks, gaze, strong emotions, pickup `@ @`, shutter
+- Display tasks animate blinks, gaze, strong emotions, pickup/shake `> <`, shutter
   effects and visual sleep. Strong local effects have explicit priorities.
 - A separate MCPWM-driven servo task applies easing and pulse limits. Camera
   LEDC timing is retained. Explicit commands temporarily override automatic motion.
+  A final output limiter bounds velocity and acceleration during target changes
+  and pauses. Its reported position is the commanded pulse, not shaft feedback.
 - The automatic head routine can perform an opening sweep, settle, then open
   local motion-attention windows. Hold and Track phases both allow camera
   movement to attract attention while awake; listening/thinking do not abort
@@ -51,6 +54,9 @@ the expression; speech and head motion remain asynchronous.
 
 Conversation continuity suppresses unsolicited sensor comments for a short
 window after real conversation. It does not permanently store every transcript.
+An eligible two-minute inactivity episode can instead start one cooperative
+three-view sweep and an object-based question. This path has separate timing,
+fresh-image and tool limits. See [idle conversation](idle-conversation.md).
 
 ## Camera paths
 

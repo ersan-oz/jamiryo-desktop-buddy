@@ -5,12 +5,14 @@
 #include "display/eyes.h"
 #include "behavior/presence.h"
 #include "behavior/idle_sleep.h"
+#include "audio/microphone.h"
 #include "sensors/camera.h"
 #include "gemini_live.h"
 #include "home_assistant.h"
 #include "home_messenger.h"
 #include "conversation_policy.h"
 #include "object_search.h"
+#include "idle_scene.h"
 #include "esp_app_desc.h"
 #include "esp_mac.h"
 #include "esp_netif.h"
@@ -134,6 +136,8 @@ esp_err_t status(httpd_req_t *request)
     cJSON_AddNumberToObject(motor, "voice_requests", head.voice_requests);
     cJSON_AddBoolToObject(motor, "voice_selftest_pass", head.voice_selftest);
     cJSON_AddBoolToObject(motor, "natural_motion_selftest_pass", head_natural_motion_self_test());
+    cJSON_AddBoolToObject(motor, "output_smoothing_selftest_pass", head.output_selftest);
+    cJSON_AddNumberToObject(motor, "max_output_step_us", head.max_output_step_us);
     cJSON_AddBoolToObject(motor, "actions_selftest_pass", head.actions_selftest);
     cJSON_AddBoolToObject(motor, "scan_active", head.scan_active);
     cJSON_AddNumberToObject(motor, "scan_requests", head.scan_requests);
@@ -236,6 +240,17 @@ esp_err_t status(httpd_req_t *request)
     cJSON_AddBoolToObject(homes, "gemini_configured", home.gemini_configured);
     cJSON_AddNumberToObject(homes, "schema", home.schema); cJSON_AddNumberToObject(homes, "count", home.profiles);
     cJSON_AddNumberToObject(homes, "worker_stack_min_bytes", home.worker_stack_min_bytes);
+    const auto last_photo = buddy_home_photo_snapshot(); auto *photo_diag = cJSON_AddObjectToObject(root,"home_photo");
+    cJSON_AddBoolToObject(photo_diag,"active",last_photo.active);
+    cJSON_AddStringToObject(photo_diag,"phase",last_photo.phase);
+    cJSON_AddNumberToObject(photo_diag,"attempts",last_photo.attempts);
+    cJSON_AddNumberToObject(photo_diag,"completed",last_photo.completed);
+    cJSON_AddNumberToObject(photo_diag,"failed",last_photo.failed);
+    cJSON_AddNumberToObject(photo_diag,"stack_min_bytes",last_photo.stack_min);
+    cJSON_AddBoolToObject(photo_diag,"previous_boot_panicked_after_photo_stage",last_photo.previous_panic);
+    cJSON_AddStringToObject(photo_diag,"previous_phase",last_photo.previous_phase);
+    cJSON_AddNumberToObject(photo_diag,"previous_stack_min_bytes",last_photo.previous_stack_min);
+    cJSON_AddNumberToObject(photo_diag,"previous_internal_heap_free",last_photo.previous_heap_free);
     const auto messages = buddy_messenger_snapshot(); auto *messenger = cJSON_AddObjectToObject(root, "messenger");
     cJSON_AddBoolToObject(messenger, "available", messages.available); cJSON_AddBoolToObject(messenger, "selftest_pass", messages.selftest);
     cJSON_AddStringToObject(messenger, "phase", messages.phase); cJSON_AddNumberToObject(messenger, "accepted", messages.accepted);
@@ -250,6 +265,40 @@ esp_err_t status(httpd_req_t *request)
     cJSON_AddNumberToObject(hello, "requests", startup.requests);
     cJSON_AddNumberToObject(hello, "playbacks", startup.playbacks);
     cJSON_AddNumberToObject(hello, "frames", startup.frames);
+    const auto opener = buddy_ai_idle_chat_snapshot(); auto *idle_chat = cJSON_AddObjectToObject(root, "idle_chat");
+    cJSON_AddBoolToObject(idle_chat, "selftest_pass", opener.selftest);
+    cJSON_AddNumberToObject(idle_chat, "after_ms", 120000);
+    cJSON_AddNumberToObject(idle_chat, "expires_ms", 180000);
+    cJSON_AddStringToObject(idle_chat, "phase", opener.phase);
+    cJSON_AddNumberToObject(idle_chat, "idle_ms", opener.idle_ms);
+    cJSON_AddBoolToObject(idle_chat, "due", opener.due); cJSON_AddBoolToObject(idle_chat, "used", opener.used);
+    cJSON_AddNumberToObject(idle_chat, "interactions", opener.interactions);
+    cJSON_AddStringToObject(idle_chat, "source", "observed_objects");
+    cJSON_AddNumberToObject(idle_chat, "requests", opener.requests);
+    cJSON_AddNumberToObject(idle_chat, "playbacks", opener.playbacks);
+    cJSON_AddNumberToObject(idle_chat, "frames", opener.frames);
+    cJSON_AddNumberToObject(idle_chat, "failures", opener.failures);
+    cJSON_AddNumberToObject(idle_chat, "images", opener.images);
+    cJSON_AddNumberToObject(idle_chat, "silent", opener.silent);
+    const auto sweep = buddy_idle_scene_snapshot(); auto *idle_scan = cJSON_AddObjectToObject(idle_chat, "scan");
+    cJSON_AddBoolToObject(idle_scan, "selftest_pass", sweep.selftest);
+    cJSON_AddBoolToObject(idle_scan, "active", sweep.active);
+    cJSON_AddStringToObject(idle_scan, "phase", sweep.phase);
+    cJSON_AddNumberToObject(idle_scan, "scans", sweep.scans);
+    cJSON_AddNumberToObject(idle_scan, "views", sweep.views);
+    cJSON_AddNumberToObject(idle_scan, "panoramas", sweep.panoramas);
+    cJSON_AddNumberToObject(idle_scan, "canceled", sweep.canceled);
+    cJSON_AddNumberToObject(idle_scan, "failures", sweep.failures);
+    const auto pickup = buddy_ai_pickup_reply_snapshot(); auto *carried = cJSON_AddObjectToObject(root, "pickup_reply");
+    cJSON_AddBoolToObject(carried, "selftest_pass", pickup.selftest);
+    cJSON_AddBoolToObject(carried, "pending", pickup.pending);
+    cJSON_AddStringToObject(carried, "phase", pickup.phase);
+    cJSON_AddNumberToObject(carried, "detected", pickup.detected);
+    cJSON_AddNumberToObject(carried, "requests", pickup.requests);
+    cJSON_AddNumberToObject(carried, "playbacks", pickup.playbacks);
+    cJSON_AddNumberToObject(carried, "frames", pickup.frames);
+    cJSON_AddNumberToObject(carried, "expired", pickup.expired);
+    cJSON_AddNumberToObject(carried, "failures", pickup.failures);
     const auto ai = buddy_ai_snapshot(); auto *chat = cJSON_AddObjectToObject(root, "conversation");
     cJSON_AddBoolToObject(chat, "ready", ai.ready);
     cJSON_AddBoolToObject(chat, "guard_active", ai.conversation_guard);
@@ -261,6 +310,7 @@ esp_err_t status(httpd_req_t *request)
     cJSON_AddNumberToObject(chat, "last_input_age_ms", ai.last_input_age_ms);
     cJSON_AddNumberToObject(chat, "last_reply_age_ms", ai.last_reply_age_ms);
     cJSON_AddStringToObject(chat, "state", ai.state);
+    cJSON_AddStringToObject(chat, "model", buddy_ai_model());
     cJSON_AddStringToObject(chat, "socket_stage", ai.socket_stage);
     cJSON_AddNumberToObject(chat, "socket_error", ai.socket_error);
     cJSON_AddNumberToObject(chat, "failures", ai.failures);
@@ -271,6 +321,63 @@ esp_err_t status(httpd_req_t *request)
     cJSON_AddNumberToObject(chat, "failure_largest", ai.failure_largest);
     cJSON_AddNumberToObject(chat, "confirmed_inputs", ai.confirmed_inputs);
     cJSON_AddNumberToObject(chat, "ignored_vad_turns", ai.ignored_vad_turns);
+    cJSON_AddBoolToObject(chat,"input_allowed",ai.input_allowed);
+    cJSON_AddBoolToObject(chat,"output_pending",ai.output_pending);
+    cJSON_AddBoolToObject(chat,"awaiting_tool_reply",ai.awaiting_tool_reply);
+    cJSON_AddNumberToObject(chat,"microphone_frames_sent",ai.microphone_frames_sent);
+    cJSON_AddNumberToObject(chat,"audio_stream_ends",ai.audio_stream_ends);
+    cJSON_AddNumberToObject(chat,"blocking_tool_replies",ai.blocking_tool_replies);
+    cJSON_AddNumberToObject(chat,"server_age_ms",ai.server_age_ms);
+    cJSON_AddNumberToObject(chat,"reply_wait_ms",ai.reply_wait_ms);
+    cJSON_AddStringToObject(chat,"last_recovery",ai.last_recovery);
+    cJSON_AddNumberToObject(chat,"qualified_voice_turns",ai.qualified_voice_turns);
+    cJSON_AddNumberToObject(chat,"empty_voice_boundaries",ai.empty_voice_boundaries);
+    cJSON_AddNumberToObject(chat,"last_voice_turn_age_ms",ai.last_voice_turn_age_ms);
+    cJSON_AddNumberToObject(chat,"last_audio_age_ms",ai.last_audio_age_ms);
+    cJSON_AddNumberToObject(chat,"session_age_ms",ai.session_age_ms);
+    cJSON_AddBoolToObject(chat,"resumed_session",ai.resumed_session);
+    cJSON_AddBoolToObject(chat,"enabled",ai.enabled);
+    cJSON_AddStringToObject(chat,"activity_handling","START_OF_ACTIVITY_INTERRUPTS");
+    cJSON_AddNumberToObject(chat,"server_voice_starts",ai.server_voice_starts);
+    cJSON_AddNumberToObject(chat,"server_voice_ends",ai.server_voice_ends);
+    cJSON_AddNumberToObject(chat,"last_close_code",ai.last_close_code);
+    cJSON_AddNumberToObject(chat,"last_http_status",ai.last_http_status);
+    cJSON_AddStringToObject(chat,"last_close_reason",ai.last_close_reason);
+    cJSON_AddNumberToObject(chat,"planned_renewals",ai.planned_renewals);
+    cJSON_AddNumberToObject(chat,"voice_reply_timeouts",ai.voice_reply_timeouts);
+    cJSON_AddNumberToObject(chat,"generation_timeouts",ai.generation_timeouts);
+    cJSON_AddNumberToObject(chat,"websocket_closures",ai.websocket_closures);
+    auto *recovery = cJSON_AddObjectToObject(chat,"recovery_detail");
+    cJSON_AddNumberToObject(recovery,"session_age_ms",ai.recovery_session_age_ms);
+    cJSON_AddNumberToObject(recovery,"server_age_ms",ai.recovery_server_age_ms);
+    cJSON_AddNumberToObject(recovery,"reply_wait_ms",ai.recovery_reply_wait_ms);
+    cJSON_AddBoolToObject(recovery,"was_resumed",ai.recovery_was_resumed);
+    cJSON_AddBoolToObject(recovery,"cloud_heard_speech",ai.recovery_cloud_heard);
+    auto *usage = cJSON_AddObjectToObject(chat,"last_turn_usage");
+    cJSON_AddNumberToObject(usage,"prompt_tokens",ai.usage_prompt_tokens);
+    cJSON_AddNumberToObject(usage,"response_tokens",ai.usage_response_tokens);
+    cJSON_AddNumberToObject(usage,"thought_tokens",ai.usage_thought_tokens);
+    cJSON_AddNumberToObject(chat,"empty_transcribed_turns",ai.empty_transcribed_turns);
+    cJSON_AddNumberToObject(chat,"server_interruptions",ai.server_interruptions);
+    cJSON_AddNumberToObject(chat,"interruptions_waiting_reply",ai.interruptions_waiting_reply);
+    cJSON_AddNumberToObject(chat,"silent_keepalives",ai.silent_keepalives);
+    cJSON_AddStringToObject(chat,"input_mode","completed_user_audio");
+    cJSON_AddNumberToObject(chat,"completed_audio_inputs",ai.completed_audio_inputs);
+    cJSON_AddNumberToObject(chat,"ignored_audio_inputs",ai.ignored_audio_inputs);
+    cJSON_AddNumberToObject(chat,"oversized_audio_inputs",ai.oversized_audio_inputs);
+    cJSON_AddStringToObject(chat,"input_pause_reason",!ai.ready ? "connection"
+        : ai.reply_wait_ms>0 ? "awaiting_recognized_reply"
+        : ai.output_pending ? "model_output_or_tool"
+        : !ai.input_allowed ? "local_activity" : "none");
+    const auto mic = microphone_snapshot(); auto *microphone = cJSON_AddObjectToObject(root,"microphone");
+    cJSON_AddBoolToObject(microphone,"ready",mic.ready);
+    cJSON_AddBoolToObject(microphone,"active",mic.active);
+    cJSON_AddNumberToObject(microphone,"rms",mic.rms);
+    cJSON_AddNumberToObject(microphone,"gate_rms",mic.gate_rms);
+    cJSON_AddNumberToObject(microphone,"onsets",mic.onsets);
+    cJSON_AddNumberToObject(microphone,"qualified_turns",mic.qualified_turns);
+    cJSON_AddNumberToObject(microphone,"read_errors",mic.read_errors);
+    cJSON_AddNumberToObject(microphone,"sample_age_ms",mic.sample_age_ms);
     cJSON_AddNumberToObject(chat, "context_trigger_tokens", conversation_policy::context_trigger_tokens);
     cJSON_AddNumberToObject(chat, "context_target_tokens", conversation_policy::context_target_tokens);
     if (running && esp_partition_get_sha256(running, digest) == ESP_OK) {

@@ -8,9 +8,24 @@
 bool buddy_ai_start();
 struct BuddyStartupSnapshot { bool selftest; const char *phase; unsigned requests, playbacks, frames; };
 BuddyStartupSnapshot buddy_ai_startup_snapshot();
+struct BuddyIdleChatSnapshot {
+    bool selftest, due, used;
+    const char *phase;
+    int64_t idle_ms;
+    unsigned interactions, requests, playbacks, frames, failures;
+    unsigned images, silent;
+};
+BuddyIdleChatSnapshot buddy_ai_idle_chat_snapshot();
+struct BuddyPickupReplySnapshot {
+    bool selftest, pending;
+    const char *phase;
+    unsigned detected, requests, playbacks, frames, expired, failures;
+};
+BuddyPickupReplySnapshot buddy_ai_pickup_reply_snapshot();
 void buddy_ai_note_playback_finished(size_t frames);
 bool buddy_ai_configured();
 bool buddy_ai_ready();
+const char *buddy_ai_model();
 struct BuddyAiSnapshot {
     bool ready, conversation_guard, resume_available, conversation_selftest;
     unsigned sessions, recoveries;
@@ -20,6 +35,23 @@ struct BuddyAiSnapshot {
     int socket_error;
     const char *socket_stage;
     unsigned confirmed_inputs, ignored_vad_turns;
+    bool input_allowed, output_pending, awaiting_tool_reply;
+    unsigned microphone_frames_sent, audio_stream_ends, blocking_tool_replies;
+    int64_t server_age_ms, reply_wait_ms;
+    const char *last_recovery;
+    unsigned qualified_voice_turns, empty_voice_boundaries;
+    int64_t last_voice_turn_age_ms, last_audio_age_ms, session_age_ms;
+    bool resumed_session;
+    bool enabled;
+    unsigned server_voice_starts, server_voice_ends, last_close_code, last_http_status;
+    const char *last_close_reason;
+    unsigned planned_renewals, voice_reply_timeouts, generation_timeouts, websocket_closures;
+    int64_t recovery_session_age_ms, recovery_server_age_ms, recovery_reply_wait_ms;
+    bool recovery_was_resumed, recovery_cloud_heard;
+    unsigned usage_prompt_tokens, usage_response_tokens, usage_thought_tokens, empty_transcribed_turns;
+    unsigned server_interruptions, interruptions_waiting_reply;
+    unsigned silent_keepalives;
+    unsigned completed_audio_inputs, ignored_audio_inputs, oversized_audio_inputs;
 };
 BuddyAiSnapshot buddy_ai_snapshot();
 bool buddy_ai_input_allowed();

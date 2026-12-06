@@ -1,4 +1,5 @@
 #include "home_assistant.h"
+#include "behavior/idle_sleep.h"
 #include "firmware_update.h"
 #include "esp_ota_ops.h"
 #include "esp_app_desc.h"
@@ -8,6 +9,7 @@
 #include "notification_services.h"
 #include "gemini_live.h"
 #include "home_messenger.h"
+#include "servo/head_servo.h"
 #include "sensors/camera.h"
 #include "servo/head_servo.h"
 #include "buddy.h"
@@ -31,6 +33,7 @@
 #include "esp_wifi.h"
 #include "esp_log.h"
 #include "esp_system.h"
+#include "esp_attr.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
@@ -65,6 +68,44 @@ BuddyMemoryReply reply_sink = nullptr;
 std::atomic<unsigned> epoch{0}, reads{0}, controls{0}, errors{0};
 std::atomic<unsigned> redirects{0}, setup_pages{0};
 std::atomic<unsigned> photos_sent{0};
+enum class PhotoStage : uint32_t { Idle, Discovery, Capture, Prepare, Upload, Notify, Complete, Failed };
+struct PhotoTrace { uint32_t magic, stage, active, stack_min, heap_free, checksum; };
+RTC_NOINIT_ATTR PhotoTrace photo_trace;
+PhotoTrace prior_photo_trace{};
+portMUX_TYPE photo_trace_lock = portMUX_INITIALIZER_UNLOCKED;
+std::atomic<unsigned> photo_attempts{0}, photo_completed{0}, photo_failed{0};
+constexpr uint32_t photo_trace_magic = 0x4a504831;
+constexpr uint32_t photo_checksum(const PhotoTrace &t) {
+    return t.magic ^ t.stage ^ t.active ^ t.stack_min ^ t.heap_free ^ 0x71d03a6b;
+}
+void photo_mark(PhotoStage stage, bool active = true) {
+    const uint32_t stack = uint32_t(uxTaskGetStackHighWaterMark(nullptr));
+    const uint32_t heap = uint32_t(heap_caps_get_free_size(MALLOC_CAP_INTERNAL));
+    portENTER_CRITICAL(&photo_trace_lock);
+    photo_trace.stage = unsigned(stage); photo_trace.active = active;
+    photo_trace.stack_min = std::min(photo_trace.stack_min,stack); photo_trace.heap_free = heap;
+    photo_trace.checksum = photo_checksum(photo_trace);
+    portEXIT_CRITICAL(&photo_trace_lock);
+}
+void photo_trace_init() {
+    if (photo_trace.magic==photo_trace_magic && photo_trace.stage<=unsigned(PhotoStage::Failed)
+        && photo_trace.checksum==photo_checksum(photo_trace) && esp_reset_reason()==ESP_RST_PANIC)
+        prior_photo_trace = photo_trace;
+    photo_trace = {photo_trace_magic,unsigned(PhotoStage::Idle),0,UINT32_MAX,0,0};
+    photo_trace.checksum = photo_checksum(photo_trace);
+}
+const char *photo_stage_name(unsigned stage) {
+    constexpr const char *names[] = {"idle","phone_discovery","capture","prepare_upload","upload","notify","complete","failed"};
+    return stage<sizeof(names)/sizeof(names[0]) ? names[stage] : "unknown";
+}
+struct PhotoRun {
+    bool ok = false;
+    PhotoRun() { photo_attempts.fetch_add(1); photo_mark(PhotoStage::Discovery); }
+    ~PhotoRun() {
+        if (ok) photo_completed.fetch_add(1); else photo_failed.fetch_add(1);
+        photo_mark(ok ? PhotoStage::Complete : PhotoStage::Failed,false);
+    }
+};
 bool storage_ready = false;
 bool profiles_selftest = false;
 httpd_handle_t portal = nullptr;
@@ -314,7 +355,7 @@ cJSON *http(const Profile &profile, const char *path, const char *post, const ch
 #include "home_photo.inc"
 #include "home_messages.inc"
 
-char *catalog_payload(const Request &request)
+__attribute__((noinline)) char *catalog_payload(const Request &request)
 {
     // Render a fixed read-only template on HA, so large state/attribute trees never
     // enter the ESP32 heap. User filters are quoted string DATA, never template code.
@@ -375,7 +416,12 @@ __attribute__((noinline)) cJSON *execute(const Request &request)
         cJSON_AddStringToObject(result, "setup_url", BUDDY_SETUP_URL);
         return result;
     }
-    Profile profile; const char *error = nullptr;
+    // This profile carries ~1.9KB of credentials. Keep it out of the small
+    // worker stack, especially while the photo path nests HTTP client calls.
+    auto *profile_buffer = static_cast<Profile *>(heap_caps_calloc(1,sizeof(Profile),MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+    if (!profile_buffer) { cJSON_AddStringToObject(result,"error","out_of_memory"); ++errors; return result; }
+    auto &profile = *new (profile_buffer) Profile;
+    const char *error = nullptr;
     if (!active_profile(profile)) error = "not_configured";
     else if (request.epoch != epoch.load() || now_ms() - request.created > 8000) error = "expired_request";
     else if (request.action == Action::Phones) refresh_phones(profile, request, error);
@@ -423,7 +469,7 @@ __attribute__((noinline)) cJSON *execute(const Request &request)
     }
     if (error) { cJSON_AddStringToObject(result, "error", error); ++errors; }
     if (!error && text(result, "error")) ++errors;
-    std::memset(&profile, 0, sizeof(profile)); return result;
+    std::memset(&profile, 0, sizeof(profile)); heap_caps_free(profile_buffer); return result;
 }
 const char *tool_name(Action action) { return action == Action::Discover ? "get_home_entities" : action == Action::Setup ? "open_home_setup" : action == Action::PortalTest ? "portal_diagnostic" : action == Action::Phones ? "phone_discovery" : action == Action::Photo ? "send_camera_photo" : action == Action::Message ? "send_phone_message" : "home_assistant_command"; }
 void worker(void *)
@@ -895,6 +941,7 @@ bool portal_test()
 
 bool buddy_home_start(BuddyMemoryReply reply, const char *legacy_key)
 {
+    photo_trace_init();
     esp_ota_img_states_t boot_state;
     const bool verifying_update = esp_ota_get_state_partition(esp_ota_get_running_partition(), &boot_state) == ESP_OK
         && boot_state == ESP_OTA_IMG_PENDING_VERIFY;
@@ -959,6 +1006,16 @@ BuddyHomeSnapshot buddy_home_snapshot()
     if (storage_ready && database->count && database->active < database->count)
         result.gemini_configured = database->profiles[database->active].gemini_key[0] != 0;
     xSemaphoreGive(mutex); return result;
+}
+BuddyHomePhotoSnapshot buddy_home_photo_snapshot()
+{
+    portENTER_CRITICAL(&photo_trace_lock);
+    const PhotoTrace current = photo_trace, previous = prior_photo_trace;
+    portEXIT_CRITICAL(&photo_trace_lock);
+    const bool prior = previous.magic==photo_trace_magic && previous.stage!=unsigned(PhotoStage::Idle);
+    return {current.active!=0,prior,photo_stage_name(current.stage),prior ? photo_stage_name(previous.stage) : "unavailable",
+        photo_attempts.load(),photo_completed.load(),photo_failed.load(),current.stack_min==UINT32_MAX ? 0 : current.stack_min,
+        prior ? previous.stack_min : 0,prior ? previous.heap_free : 0};
 }
 void buddy_home_add_tools(cJSON *declarations)
 {

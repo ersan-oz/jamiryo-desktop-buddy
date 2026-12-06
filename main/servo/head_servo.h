@@ -18,6 +18,8 @@ struct BuddyHeadSnapshot {
     bool scan_active, actions_selftest;
     unsigned scan_requests, scans_completed, gesture_moves;
     const char *routine_phase;
+    bool output_selftest;
+    unsigned max_output_step_us;
 };
 BuddyHeadSnapshot buddy_head_snapshot();
 // Diagnostic eyes follow the same eased pulse plan, without shaft feedback.
@@ -27,7 +29,7 @@ bool buddy_head_motion_recent();
 // Photo capture holds the current position without waking the idle engine.
 void buddy_head_photo_hold();
 // Exclusive, RAM-only object-search lease. Manual commands replace it.
-bool buddy_head_object_begin(unsigned token);
+bool buddy_head_object_begin(unsigned token, bool user_activity = true);
 bool buddy_head_object_move(unsigned token, int pulse_us);
 bool buddy_head_object_current(unsigned token);
 bool buddy_head_object_settled(unsigned token);

@@ -1,5 +1,7 @@
 #include "head_servo.h"
 #include "head_motion.h"
+#include "head_output.h"
+#include "head_output_tests.h"
 #include "head_boot_test.h"
 #include "motion_follow.h"
 #include "head_routine.h"
@@ -50,6 +52,7 @@ constexpr int turn_request_base = 100;
 constexpr int scan_request = 200;
 constexpr int object_request = 300;
 std::atomic<unsigned> object_token{0};
+std::atomic<bool> object_user_activity{true};
 std::atomic<int> object_target{HeadMotion::center_us};
 std::atomic<int64_t> object_until{0};
 std::atomic<int64_t> conversation_seen{0}, person_pending_until{0};
@@ -64,6 +67,8 @@ std::atomic<unsigned> voice_requests{0};
 std::atomic<int> turn_target{HeadMotion::center_us}, turn_degrees{0};
 std::atomic<bool> turn_active{false};
 std::atomic<bool> voice_selftest_passed{false};
+std::atomic<bool> output_selftest_passed{false};
+std::atomic<unsigned> output_max_step{0};
 struct Observation { bool valid; int x; int64_t at; unsigned generation; };
 QueueHandle_t observations = nullptr;
 QueueHandle_t person_observations = nullptr;
@@ -199,6 +204,7 @@ bool turn_arguments_self_test()
 void servo_task(void *)
 {
     HeadMotion head;
+    HeadOutput output;
     MotionFollow follow;
     HeadRoutine routine;
     HeadTurn turn;
@@ -221,6 +227,10 @@ void servo_task(void *)
     TickType_t wake = xTaskGetTickCount();
     for (;;) {
         const int64_t now = now_ms();
+        // Normal pauses retain output velocity and brake over several frames.
+        // Off/OTA and photography remain immediate priority stops.
+        const auto pause_head = [&] { head.hold_at(output.stopping_pulse()); };
+        const auto head_moving = [&] { return head.moving() || output.moving(); };
         const HeadMode old_mode = head.mode();
         const bool updating = buddy_ota_busy();
         const int queued = requested.exchange(-1);
@@ -299,9 +309,9 @@ void servo_task(void *)
                     person.observe(observation.valid, observation.x, observation.at, now); person_frames.fetch_add(1);
                 }
                 const bool matched_before = person.matched();
-                const auto plan = person.update(now, person_quiet, head.update(now), head.moving(),
+                const auto plan = person.update(now, person_quiet, output.pulse(), head_moving(),
                     buddy_head_motion_recent(), conversation_seen.load());
-                if (!person_quiet) head.freeze(now);
+                if (!person_quiet) pause_head();
                 if (plan.move) head.move_to(plan.target, now, plan.duration_ms);
                 if (!matched_before && person.matched()) {
                     person_matched.fetch_add(1);
@@ -315,20 +325,22 @@ void servo_task(void *)
             }
         }
         const bool person_capture = head.mode() == HeadMode::Person && person.wants_frame()
-            && person_quiet && !head.moving() && !buddy_head_motion_recent();
+            && person_quiet && !head_moving() && !buddy_head_motion_recent();
         if (person_capture && !was_person_capture) {
             if (!++person_serial) ++person_serial;
             person_capture_generation.store(person_serial);
         } else if (!person_capture) person_capture_generation.store(0);
         was_person_capture = person_capture; person_phase.store(person.phase());
         if (head.mode() == HeadMode::Object) {
-            if (!object_token.load() || (now >= object_until.load() && now >= photo_until.load()) || activity() == Activity::Sleep || updating) {
+            const bool sleep = activity() == Activity::Sleep && (object_user_activity.load()
+                || buddy_idle_snapshot().stage == BuddySleepStage::Asleep);
+            if (!object_token.load() || (now >= object_until.load() && now >= photo_until.load()) || sleep || updating) {
                 object_token.store(0);
                 const auto resume = (follow_settings.load() & 1) ? HeadMode::Routine : HeadMode::Hold;
                 head.command(resume, now);
                 if (resume == HeadMode::Routine) routine.begin(now, false);
             } else if (now < photo_until.load()) {
-                head.freeze(now);
+                pause_head();
             } else if (head.target() != object_target.load()) {
                 head.move_to(object_target.load(), now, 1100);
             }
@@ -345,7 +357,7 @@ void servo_task(void *)
                 }
                 ESP_LOGI(tag, "SERVO_VOICE_TURN: RELEASE mode=%s", head_mode_name(head.mode()));
             } else if (now < photo_until.load()) {
-                head.freeze(now); turn.pause(now - last_turn_tick); turn_photo_paused = true;
+                pause_head(); turn.pause(now - last_turn_tick); turn_photo_paused = true;
             } else if (turn_photo_paused) {
                 head.move_to(turn.target(), now, 1000); turn_photo_paused = false;
             }
@@ -356,8 +368,8 @@ void servo_task(void *)
             if (sleeping) scan.cancel();
             const bool allowed = !sleeping && !updating && now >= photo_until.load()
                 && !microphone_interacting() && !buddy_faces_exclusive_capture();
-            const auto plan = scan.update(now, allowed);
-            if (!allowed && !sleeping) head.freeze(now);
+            const auto plan = scan.update(now, allowed, !head_moving());
+            if (!allowed && !sleeping) pause_head();
             if (plan.move) {
                 head.move_to(plan.target, now, plan.duration_ms);
                 ESP_LOGI(tag, "SERVO_SCAN: target_us=%d duration_ms=%d", plan.target, plan.duration_ms);
@@ -374,11 +386,11 @@ void servo_task(void *)
             const auto phase = routine.phase();
             const bool quiet = buddy_healthy() && !updating && now >= photo_until.load()
                 && activity() == Activity::Idle && !buddy_ai_output_pending() && !buddy_faces_exclusive_capture();
-            const auto plan = routine.update(now, quiet);
+            const auto plan = routine.update(now, quiet, !head_moving());
             if (plan.move) head.move_to(plan.target, now, plan.duration_ms);
             const bool speaking_gesture = routine.phase() == RoutinePhase::Hold && activity() == Activity::Speak
                 && now >= photo_until.load() && !buddy_faces_exclusive_capture();
-            if (routine_freezes_head(quiet, activity() == Activity::Sleep, speaking_gesture, follow_ramping)) head.freeze(now);
+            if (routine_freezes_head(quiet, activity() == Activity::Sleep, speaking_gesture, follow_ramping)) pause_head();
             if (!quiet && activity() == Activity::Sleep && !routine_sleeping)
                 head.move_to(HeadMotion::center_us, now, 900);
             routine_sleeping = activity() == Activity::Sleep;
@@ -406,7 +418,7 @@ void servo_task(void *)
                 const bool finish_during_audio = follow_ramping && std::strcmp(paused_by, "audio") == 0;
                 if (!follow_paused && activity() == Activity::Sleep)
                     head.move_to(HeadMotion::center_us, now, 900);
-                else if (follow_ramping && !finish_during_audio && activity() != Activity::Sleep) head.freeze(now);
+                else if (follow_ramping && !finish_during_audio && activity() != Activity::Sleep) pause_head();
                 if (follow_ramping && !finish_during_audio) { ++motion_follow_canceled; follow_ramping = false; }
                 follow.reset(now); follow_paused = true;
                 xQueueReset(observations); follow_gaze.store(100); following.store(false);
@@ -421,9 +433,9 @@ void servo_task(void *)
                     if (observation.valid) motion_attention_until.store(now + 8000);
                     // An invalid or now-centered measurement must stop the old
                     // correction instead of finishing it with stale coordinates.
-                    if (!observation.valid || (follow.active() && !follow.gaze_x())) head.freeze(now);
+                    if (!observation.valid || (follow.active() && !follow.gaze_x())) pause_head();
                 }
-                const auto plan = follow.update(now, head.update(now), (follow_settings.load() & 2) != 0);
+                const auto plan = follow.update(now, output.pulse(), (follow_settings.load() & 2) != 0);
                 if (plan.move) {
                     head.move_to(plan.pulse_us, now, 850);
                     follow_ramping = true;
@@ -444,10 +456,10 @@ void servo_task(void *)
             && (current == Activity::Speak || (current == Activity::Idle && !buddy_ai_output_pending()));
         if (head.mode() == HeadMode::Auto) {
             if (current == Activity::Sleep && !routine_sleeping) head.move_to(HeadMotion::center_us, now, 900);
-            else if (!presence_allowed && current != Activity::Sleep) head.freeze(now);
+            else if (!presence_allowed && current != Activity::Sleep) pause_head();
             routine_sleeping = current == Activity::Sleep;
         }
-        if (presence_gate.take(presence, now, presence_allowed, head.moving())) {
+        if (presence_gate.take(presence, now, presence_allowed, head_moving())) {
             const int offset = presence.head_offset_us * ((follow_settings.load() & 2) ? -1 : 1);
             head.move_to(HeadMotion::center_us + offset, now, presence.head_duration_ms);
             gesture_moves.fetch_add(1);
@@ -455,12 +467,22 @@ void servo_task(void *)
                 current == Activity::Speak ? "speaking" : "idle", buddy_emotion_name(presence.emotion),
                 offset, presence.head_duration_ms);
         }
-        const int pulse = head.update(now);
+        head.update(now);
         const bool active = head.mode() != HeadMode::Off && !follow_preview.load()
             && (head.mode() != HeadMode::Routine || routine.output());
+        if (!active) output.reset(written, now);
+        else if (now < photo_until.load()) {
+            // Freeze the last *written* pulse for shutter stability, never the
+            // planner's ahead-of-output position. Resume owners retain targets.
+            output.reset(written, now); head.hold_at(written);
+        }
+        const int desired = head.pulse();
+        const int pulse = active ? output.update(desired, now) : output.pulse();
         bool ok = true;
         if (active && pulse != written) {
             ok = check(mcpwm_comparator_set_compare_value(comparator, pulse), "pulse");
+            const unsigned step = static_cast<unsigned>(pulse > written ? pulse - written : written - pulse);
+            if (ok && step > output_max_step.load()) output_max_step.store(step);
             written = pulse;
         }
         if (active != pulses) {
@@ -474,14 +496,16 @@ void servo_task(void *)
             object_token.store(0);
             person.cancel(); person_phase.store(PersonPhase::Idle); person_capture_generation.store(0);
             turn_active.store(false); scan_active.store(false);
-            pulses = false; available.store(false);
+            pulses = false; available.store(false); output.reset(written, now);
         }
-        if (ok && follow_ramping && !head.moving()) { ++motion_follow_completed; follow_ramping = false; }
-        if (head.moving()) ignore_until.store(now + 700);
-        test_gaze.store(head.mode() == HeadMode::Test && pulses && ok ? head.test_gaze_x() : 100);
+        const bool output_moving = active && ok && head_moving();
+        if (ok && follow_ramping && !output_moving) { ++motion_follow_completed; follow_ramping = false; }
+        if (output_moving) ignore_until.store(now + 700);
+        test_gaze.store(head.mode() == HeadMode::Test && pulses && ok
+            ? (pulse - HeadMotion::center_us) * 12 / (HeadMotion::maximum_us - HeadMotion::center_us) : 100);
         if (old_mode == HeadMode::Test && head.mode() == HeadMode::Off && request < 0)
             ESP_LOGI(tag, "SERVO_TEST: COMPLETE output=off (physical motion needs observation)");
-        shown_mode.store(head.mode()); shown_pulse.store(pulse); shown_target.store(head.target()); moving.store(head.moving());
+        shown_mode.store(head.mode()); shown_pulse.store(pulse); shown_target.store(head.target()); moving.store(output_moving);
         vTaskDelayUntil(&wake, pdMS_TO_TICKS(20));
     }
 }
@@ -490,6 +514,10 @@ void servo_task(void *)
 bool buddy_head_start()
 {
     const bool passed = head_motion_self_test() && head_natural_motion_self_test();
+    // These deterministic simulations are compile-time gates, not thousands
+    // of software-double operations on the small application startup stack.
+    constexpr bool output_passed = head_output_self_test() && head_output_owners_self_test(); output_selftest_passed.store(output_passed);
+    ESP_LOGI(tag, "SERVO_OUTPUT_TEST: %s (acceleration/reversal/braking/scheduler-gap/actual-PWM)", output_passed ? "PASS" : "FAIL");
     ESP_LOGI(tag, "SERVO_ENGINE_TEST: %s (bounds/easing/retarget/off/test-cancel)", passed ? "PASS" : "FAIL");
     const bool boot_passed = head_boot_test_self_test();
     ESP_LOGI(tag, "SERVO_BOOT_ENGINE_TEST: %s (10000ms/once/cancel/no-repeat/eye-sync)", boot_passed ? "PASS" : "FAIL");
@@ -504,7 +532,7 @@ bool buddy_head_start()
     ESP_LOGI(tag, "SERVO_ACTIONS_TEST: %s (scan/reverse/pause/cancel/idle/speech/pacing)", actions_passed ? "PASS" : "FAIL");
     voice_selftest_passed.store(turn_passed);
     ESP_LOGI(tag, "SERVO_VOICE_TEST: %s (left/right/center/reverse/hold/retarget/cancel/invalid-args)", turn_passed ? "PASS" : "FAIL");
-    if (!passed || !boot_passed || !follow_passed || !routine_passed || !turn_passed || !actions_passed || !person_passed) return false;
+    if (!passed || !output_passed || !boot_passed || !follow_passed || !routine_passed || !turn_passed || !actions_passed || !person_passed) return false;
     observations = xQueueCreate(1, sizeof(Observation));
     person_observations = xQueueCreate(1, sizeof(Observation));
     settings_mutex = xSemaphoreCreateMutex();
@@ -581,7 +609,8 @@ BuddyHeadSnapshot buddy_head_snapshot()
 {
     return {available.load(), moving.load(), turn_active.load() || scan_active.load(), voice_selftest_passed.load(), shown_pulse.load(), shown_target.load(),
         turn_degrees.load(), voice_requests.load(), head_mode_name(shown_mode.load()), scan_active.load() || requested.load() == scan_request, actions_selftest_passed.load(),
-        scan_requests.load(), scans_completed.load(), gesture_moves.load(), routine_phase_name(routine_phase.load())};
+        scan_requests.load(), scans_completed.load(), gesture_moves.load(), routine_phase_name(routine_phase.load()),
+        output_selftest_passed.load(), output_max_step.load()};
 }
 bool buddy_head_test_gaze(int &gaze_x)
 {
@@ -591,11 +620,13 @@ bool buddy_head_test_gaze(int &gaze_x)
     return true;
 }
 void buddy_head_photo_hold() { photo_until.store(now_ms() + 2000); }
-bool buddy_head_object_begin(unsigned token)
+bool buddy_head_object_begin(unsigned token, bool user_activity)
 {
     if (!token || !available.load() || !buddy_healthy() || buddy_ota_busy()
         || now_ms() < photo_until.load() || buddy_faces_exclusive_capture()) return false;
-    buddy_idle_activity(); follow_preview.store(false); follow_generation.fetch_add(1);
+    if (user_activity) buddy_idle_activity();
+    follow_preview.store(false); follow_generation.fetch_add(1);
+    object_user_activity.store(user_activity);
     object_target.store(HeadMotion::center_us); object_until.store(now_ms() + 45000);
     object_token.store(token); requested.store(object_request); return true;
 }

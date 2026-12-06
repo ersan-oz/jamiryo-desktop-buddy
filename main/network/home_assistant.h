@@ -8,6 +8,12 @@ void buddy_home_apply_configuration(char *ssid, size_t ssid_capacity, char *pass
                                     char *key, size_t key_capacity);
 struct BuddyHomeSnapshot { bool storage_ready, selftest, gemini_configured; unsigned schema, profiles, worker_stack_min_bytes; };
 BuddyHomeSnapshot buddy_home_snapshot();
+struct BuddyHomePhotoSnapshot {
+    bool active, previous_panic;
+    const char *phase, *previous_phase;
+    unsigned attempts, completed, failed, stack_min, previous_stack_min, previous_heap_free;
+};
+BuddyHomePhotoSnapshot buddy_home_photo_snapshot();
 void buddy_home_add_tools(cJSON *declarations);
 bool buddy_home_is_tool(const char *name);
 bool buddy_home_queue_tool(const char *name, const char *id, const cJSON *args);

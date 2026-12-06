@@ -201,7 +201,7 @@ void buddy_object_tick()
         else error("camera_unavailable_or_busy");
     }
     BuddySearchCapture capture;
-    while (buddy_camera_search_result(capture)) {
+    while (buddy_camera_search_result_for(token,capture)) {
         if (phase.load() == Phase::Capture && capture.search_id == token && capture.view == view) {
             if (!capture.ok) error("capture_failed");
             else if (view < object_view::count) {

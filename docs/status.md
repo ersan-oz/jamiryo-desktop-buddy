@@ -1,6 +1,6 @@
 # Validation, limitations and roadmap
 
-Public snapshot: **1.2.20-public1**, prepared 2 November 2026.
+Public snapshot: **1.2.45-public1**, prepared 7 December 2026.
 
 ## What the labels mean
 
@@ -11,7 +11,9 @@ passed a complete hardware acceptance test.
 
 | Area | Status |
 | --- | --- |
-| OLED blinks, emotions, pickup and photo effects | Implemented; previously confirmed on the prototype |
+| OLED blinks, emotions, pickup/shake `> <` and photo effects | Implemented; prototype 1.2.45 passed display startup checks |
+| Object-based idle conversation | Implemented; one eligible fresh-view opener per inactivity episode |
+| Pickup spoken sentence | Implemented, but latest prototype report says it is missing; follow-up fix remains open |
 | Gemini voice, memory and HA controls/photo notifications | Implemented; previously exercised on the prototype |
 | Bounded head routines, motion attention and object search | Implemented; approximate movement and vision, requiring mounting calibration |
 | Paired A/B LAN OTA | Implemented; prior prototype updates confirmed; public fork is not deployed by this publication task |
@@ -25,25 +27,38 @@ passed a complete hardware acceptance test.
 
 ## Public validation record
 
-Local validation completed on 2 November 2026:
+Local validation completed on 7 December 2026:
 
-- Clean-source ESP-IDF 6.0.1 build for ESP32-S3: **PASS**. A short Windows build
-  directory was used to avoid Windows toolchain path-length limits.
-- OTA package validation: **PASS** for image checksum/SHA-256, damaged image
+- Isolated clean-source ESP-IDF 6.0.1 build for ESP32-S3: **PASS**.
+- OTA package validation: **PASS** for checksum/SHA-256, damaged/legacy image
   rejection, both app-slot sizes, preserved NVS offsets and shared model hashes.
-- Public-file audit: **PASS**. Matched secret values are never written to its output.
+- Public-file audit: **PASS**; matched secret values are never printed.
 - Host release/privacy/document-link/STL tests: **14 passed**.
 - HA native-Jinja protocol/template groups: **9 passed**, with no network requests.
+- Compiled Live transport, clip/no-speech marker, retry and servo regressions:
+  **PASS**, including the actual C++ zero-PCM packet and USER audio JSON envelope.
 
-The application is 2,422,896 bytes and fits both `0x2E0000` application slots.
+The application is 2,448,240 bytes and fits both `0x2E0000` application slots.
 The machine-readable record is [validation.json](validation.json). This is a
-build/host validation record, not a new device deployment. GitHub Actions is
-provided separately; consult the actual run results rather than treating the
-workflow definition as proof of a successful remote run.
+build/host validation record, not a new device deployment. The workflow runs
+these checks separately; consult actual GitHub Actions results rather than
+assuming a workflow definition is proof of a remote pass.
 
-No public-fork device flash, new physical servo test or actual home action was performed
-for this source refresh. Earlier prototype acceptance results are recorded separately;
-no private room photo, home screenshot, credential or user message is published.
+Prototype 1.2.43 was observed for 660 seconds without a device restart. One
+response-generation timeout required automatic recovery and one planned renewal
+completed. A post-wait spoken question was audibly answered without restarting.
+Prototype 1.2.45 passed authenticated OTA/boot and OLED renderer checks. These
+observations do not establish uninterrupted cloud service or every-room noise
+rejection. The public persona and tones differ; this public fork was not flashed.
+
+**Open pickup-speech issue:** the most recent prototype report says the sentence
+following pickup no longer plays. The repair was interrupted before any code
+change. The current source retains deferral/expiry/cooldown and `> <` eyes; it
+must not be described as having fixed that latest speech report.
+
+No public-fork flash, new physical servo test, live cloud call or actual home
+action was performed for this source refresh. No private capture, home screenshot,
+credential, user message or device identifier is published.
 
 ## Motion-attention acceptance
 

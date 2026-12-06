@@ -22,6 +22,8 @@ enum class Recording { Idle, Prompting, Requested, Capturing, Ready, Playing };
 constexpr double minimum_sound_level = 120.0;
 std::atomic<Recording> recording{Recording::Idle};
 std::atomic<bool> ready{false}, probe_requested{false}, cloud_active{false};
+std::atomic<unsigned> current_rms{0}, current_gate{0}, cloud_onsets{0}, qualified_turns{0}, failed_reads{0};
+std::atomic<int64_t> sampled_at{0};
 int16_t *recording_buffer = nullptr;
 constexpr size_t preroll_frames = 4000; // 250 ms preserves the start of a word.
 int16_t preroll[preroll_frames]{};
@@ -80,6 +82,7 @@ void microphone_task(void *arg)
     for (;;) {
         const int result = esp_codec_dev_read(codec, stereo, sizeof(stereo));
         if (result != ESP_OK) {
+            failed_reads.fetch_add(1);
             if (++read_errors >= 3) {
                 ready.store(false);
                 ESP_LOGE(tag, "MIC_READ: FAIL error=%d", result);
@@ -97,6 +100,9 @@ void microphone_task(void *arg)
         }
         const Level level = mono_block(stereo, mono);
         const int64_t now = esp_timer_get_time() / 1000;
+        sampled_at.store(now);
+        current_rms.store(static_cast<unsigned>(level.rms));
+        current_gate.store(static_cast<unsigned>(std::max(45.0, noise * 2.5)));
         const bool output_busy = buddy_audio_busy();
         if (output_busy) last_output = now;
         const bool quiet_output = !output_busy && now - last_output >= 600;
@@ -197,7 +203,7 @@ void microphone_task(void *arg)
         if (level.rms > std::max(45.0, noise * 2.5)) {
             wake_last_sound = now;
             wake_voiced_blocks = std::min(wake_voiced_blocks + 1, 15U);
-            if (wake_voiced_blocks >= 15) buddy_idle_activity();
+            if (wake_voiced_blocks >= 15) buddy_idle_activity(false); // Raw sound wakes eyes; only confirmed speech re-arms idle chat.
         }
         if (buddy_ai_ready()) {
             if (cloud_allowed) {
@@ -213,6 +219,7 @@ void microphone_task(void *arg)
                 }
                 else { cloud_above = 0; if (!cloud_streaming) noise += 0.005 * (level.rms - noise); }
                 if (!cloud_streaming && cloud_above >= 3) {
+                    cloud_onsets.fetch_add(1);
                     cloud_streaming = true;
                     cloud_voiced_blocks = cloud_above;
                     const size_t start = (preroll_cursor + preroll_frames - preroll_used) % preroll_frames;
@@ -227,7 +234,9 @@ void microphone_task(void *arg)
                     if (now - cloud_last_sound >= 600) {
                         // Brief taps/background clicks need not produce a model reply.
                         // Fifteen voiced blocks are 240 ms of actual speech, excluding preroll.
-                        buddy_ai_pause_microphone(cloud_voiced_blocks >= 15);
+                        const bool qualified = cloud_voiced_blocks >= 15;
+                        if (qualified) qualified_turns.fetch_add(1);
+                        buddy_ai_pause_microphone(qualified);
                         cloud_streaming = false; cloud_voiced_blocks = 0; preroll_used = preroll_cursor = 0;
                     }
                     cloud_active.store(cloud_streaming);
@@ -275,6 +284,13 @@ bool microphone_start(esp_codec_dev_handle_t codec)
 
 bool microphone_healthy() { return ready.load(); }
 bool microphone_interacting() { return recording.load() != Recording::Idle || probe_requested.load() || cloud_active.load(); }
+BuddyMicrophoneSnapshot microphone_snapshot()
+{
+    const auto sampled = sampled_at.load();
+    return {ready.load(), cloud_active.load(), current_rms.load(), current_gate.load(),
+        cloud_onsets.load(), qualified_turns.load(), failed_reads.load(),
+        sampled ? esp_timer_get_time()/1000-sampled : -1};
+}
 bool microphone_request_recording()
 {
     if (!ready.load() || probe_requested.load() || buddy_ai_ready()) return false;

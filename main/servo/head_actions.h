@@ -12,7 +12,7 @@ public:
     }
     constexpr void cancel() { active_ = false; }
     constexpr bool active() const { return active_; }
-    constexpr RoutinePlan update(int64_t now, bool allowed)
+    constexpr RoutinePlan update(int64_t now, bool allowed, bool settled = true)
     {
         if (!active_) return {};
         if (!allowed) {
@@ -26,6 +26,7 @@ public:
         }
         paused_ = false;
         if (now < due_) return {};
+        if (step_ && !settled) return {};
         if (step_ == 4) { active_ = false; return {}; }
         constexpr int durations[] = {700, 1500, 1800, 1200};
         constexpr int holds[] = {200, 250, 250, 250};

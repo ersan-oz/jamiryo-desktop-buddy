@@ -65,6 +65,13 @@ public:
     {
         sample(now); from_ = target_ = pulse_; ramping_ = false; velocity_ = start_slope_ = 0;
     }
+    constexpr void hold_at(int pulse)
+    {
+        // The output conditioner owns braking; rebase a paused planner on its
+        // stopping position instead of its old, possibly far-ahead trajectory.
+        from_ = target_ = pulse_ = std::clamp(pulse, minimum_us, maximum_us);
+        ramping_ = false; velocity_ = start_slope_ = 0;
+    }
     constexpr int update(int64_t now)
     {
         if (mode_ == HeadMode::Off) return pulse_;

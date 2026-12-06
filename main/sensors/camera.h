@@ -35,6 +35,7 @@ struct BuddySearchCapture {
 };
 bool buddy_camera_search_request(unsigned search_id, unsigned view);
 bool buddy_camera_search_result(BuddySearchCapture &result);
+bool buddy_camera_search_result_for(unsigned search_id, BuddySearchCapture &result);
 void buddy_camera_search_cancel(unsigned search_id);
 // Worker-only blocking capture; caller owns jpeg and must wipe/free it.
 // This separate path does not send the photo to Gemini.

@@ -70,7 +70,15 @@ inline bool idle_sleep_self_test()
 }
 
 bool buddy_idle_start();
-void buddy_idle_activity();
+void buddy_idle_activity(bool meaningful = true);
+struct BuddyIdleChatState {
+    bool selftest, due, used;
+    int64_t idle_ms;
+    unsigned interactions;
+    const char *phase;
+};
+BuddyIdleChatState buddy_idle_chat_state();
+bool buddy_idle_chat_take(bool ready, bool quiet);
 BuddySleepSnapshot buddy_idle_snapshot();
 bool buddy_idle_take_mumble();
 bool buddy_idle_command(const char *line);

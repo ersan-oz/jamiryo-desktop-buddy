@@ -4,13 +4,93 @@
 
 namespace live_health {
 constexpr int64_t reply_timeout_ms = 20000;
-constexpr int64_t renewal_age_ms = 8 * 60 * 1000;
+constexpr int64_t renewal_age_ms = 6 * 60 * 1000;
+constexpr bool microphone_turn_allowed(bool ready, bool output_pending, bool recognized_reply_wait)
+{
+    return ready && !output_pending && !recognized_reply_wait;
+}
+static_assert(microphone_turn_allowed(true,false,false)
+    && !microphone_turn_allowed(true,false,true)
+    && !microphone_turn_allowed(true,true,false)
+    && !microphone_turn_allowed(false,false,false),
+    "Once a finished spoken request is recognized, motor noise must not interrupt its answer");
+enum class CloseAction { Retry, FreshSession, QuotaBackoff, AuthenticationStop };
+constexpr CloseAction close_action(unsigned code, bool quota, bool authentication)
+{
+    if (authentication) return CloseAction::AuthenticationStop;
+    if (quota) return CloseAction::QuotaBackoff;
+    // 1008 alone is not proof of invalid credentials. Session policy/expiry
+    // cannot disable a previously working companion for the whole boot.
+    if (code == 1007 || code == 1008) return CloseAction::FreshSession;
+    return CloseAction::Retry;
+}
+constexpr bool close_action_self_test()
+{
+    return close_action(1008,false,false) == CloseAction::FreshSession
+        && close_action(1007,false,false) == CloseAction::FreshSession
+        && close_action(1008,true,false) == CloseAction::QuotaBackoff
+        && close_action(1008,false,true) == CloseAction::AuthenticationStop
+        && close_action(1000,false,false) == CloseAction::Retry
+        && close_action(1011,false,false) == CloseAction::Retry;
+}
+static_assert(close_action_self_test(), "Session closure alone cannot permanently disable listening");
+constexpr bool fresh_after_reply_failure(bool rejected_resume, bool awaiting_tool_reply, unsigned prior_unanswered)
+{
+    return rejected_resume || awaiting_tool_reply || prior_unanswered >= 1;
+}
+constexpr bool keep_waiting_for_tool_audio(bool awaiting_tool_reply, bool turn_has_audio)
+{
+    return awaiting_tool_reply && !turn_has_audio;
+}
+// Only actual response audio or a blocking tool handoff acknowledges a spoken
+// request. Empty turn boundaries and unrelated session metadata are not replies.
+constexpr bool voice_reply_acknowledged(bool audio, bool blocking_tool)
+{
+    return audio || blocking_tool;
+}
+constexpr int64_t preserve_voice_wait(int64_t pending_since, int64_t now, bool qualified)
+{
+    return pending_since > 0 ? pending_since : qualified ? now : 0;
+}
+constexpr int64_t wait_after_transcription(int64_t pending_since, int64_t now, bool microphone_active, bool has_audio)
+{
+    return preserve_voice_wait(pending_since,now,!microphone_active && !has_audio);
+}
+static_assert(wait_after_transcription(0,1000,true,false)==0
+    && wait_after_transcription(0,1000,false,false)==1000
+    && wait_after_transcription(0,1000,false,true)==0
+    && wait_after_transcription(700,1000,true,false)==700,
+    "Streaming recognition must not start the reply timeout before the person finishes speaking");
+constexpr bool keep_waiting_for_voice(int64_t pending_since, bool turn_has_audio)
+{
+    return pending_since > 0 && !turn_has_audio;
+}
+constexpr bool voice_wait_self_test()
+{
+    // Regression sequence: qualified speech, short new VAD onset, empty
+    // server boundary, then metadata. None may postpone or acknowledge it.
+    const auto pending = preserve_voice_wait(0, 1000, true);
+    const auto noise = preserve_voice_wait(pending, 5000, false);
+    const auto next_speech = preserve_voice_wait(noise, 17000, true);
+    return pending == 1000 && noise == pending && next_speech == pending
+        && preserve_voice_wait(0, 5000, false) == 0
+        && keep_waiting_for_voice(next_speech, false)
+        && !keep_waiting_for_voice(0, false) && !keep_waiting_for_voice(pending, true)
+        && !voice_reply_acknowledged(false, false)
+        && voice_reply_acknowledged(true, false) && voice_reply_acknowledged(false, true);
+}
+static_assert(voice_wait_self_test(), "Noise and empty boundaries must not erase an unanswered spoken request");
+static_assert(fresh_after_reply_failure(false,true,0) && fresh_after_reply_failure(true,false,0)
+    && fresh_after_reply_failure(false,false,1) && !fresh_after_reply_failure(false,false,0)
+    && keep_waiting_for_tool_audio(true,false) && !keep_waiting_for_tool_audio(true,true)
+    && !keep_waiting_for_tool_audio(false,false),
+    "A missing post-tool answer must not resume a wedged tool turn or complete on an empty mic boundary");
 
 // Transient failures never turn off a companion left running overnight.
 // Clamp before shifting so an arbitrarily long outage remains safe.
 constexpr int64_t retry_delay_ms(unsigned failures)
 {
-    return std::min<int64_t>(60000, 5000LL << std::min(failures ? failures - 1 : 0, 4U));
+    return std::min<int64_t>(30000, 1000LL << std::min(failures ? failures - 1 : 0, 5U));
 }
 constexpr bool reply_stalled(int64_t now, int64_t waiting_since, bool receiving_speech)
 {
@@ -27,10 +107,11 @@ inline bool self_test()
     if (reply_stalled(900000, 0, false) || reply_stalled(21000, 1000, true)
         || reply_stalled(20999, 1000, false) || !reply_stalled(21000, 1000, false)) return false;
     // A missing first packet, a late complete response and planned rotation.
-    if (renew_when_idle(481000, 1000, false) || renew_when_idle(480999, 1000, true)
-        || !renew_when_idle(481000, 1000, true)) return false;
+    if (renew_when_idle(renewal_age_ms + 1000, 1000, false)
+        || renew_when_idle(renewal_age_ms + 999, 1000, true)
+        || !renew_when_idle(renewal_age_ms + 1000, 1000, true)) return false;
     // More than five failures, including overflow-sized counters, keep retrying.
-    return retry_delay_ms(1) == 5000 && retry_delay_ms(5) == 60000
-        && retry_delay_ms(1000) == 60000 && retry_delay_ms(UINT32_MAX) == 60000;
+    return close_action_self_test() && voice_wait_self_test() && retry_delay_ms(1) == 1000 && retry_delay_ms(2) == 2000 && retry_delay_ms(5) == 16000 && retry_delay_ms(6) == 30000
+        && retry_delay_ms(1000) == 30000 && retry_delay_ms(UINT32_MAX) == 30000;
 }
 } // namespace live_health

@@ -22,8 +22,8 @@ reviewed mesh paths are accepted by the public-file checker.
 | --- | --- |
 | Wi-Fi, Gemini and HA credentials | Device NVS. This configuration does not enable flash encryption or secure boot. |
 | Paired OTA key | Device NVS and a current-user DPAPI-encrypted file on the Windows developer computer. |
-| Microphone audio | Sent to Google while the Live session is listening. The app does not continuously archive it to a local recording file. |
-| Selected visual frames | Some explicit visual requests and enabled scene observations send images to Google. Local camera buffers are temporary RAM. |
+| Microphone audio | Qualified completed clips, bounded to about 20 seconds, are sent to Google. Their temporary PSRAM buffer is erased after use/cancellation; no recording file or NVS audio archive is created. |
+| Selected visual frames | Explicit visual requests, enabled scene observations and eligible object-based idle conversations send selected images to Google. Local camera buffers are temporary RAM. |
 | Motion attention | Coarse luminance differences in temporary RAM; the tracker itself sends no images to cloud services. |
 | Face feature vectors | Local NVS. Enrollment is opt-in; there are no pre-enrolled people in the repository. |
 | Face labels and explicit notes | Stored locally; selected labels/notes can become cloud conversation context. |

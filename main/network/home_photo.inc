@@ -112,8 +112,9 @@ bool photo_current(const Request &request)
 {
     return (request.remote || request.epoch == epoch.load()) && !restart_at.load() && buddy_camera_enabled();
 }
-void send_photo(const Profile &profile, const Request &request, cJSON *result, const char *&error)
+__attribute__((noinline)) void send_photo(const Profile &profile, const Request &request, cJSON *result, const char *&error)
 {
+    PhotoRun photo_run;
     if (!buddy_camera_enabled()) { error = "camera_disabled"; return; }
     PhoneRecord phone;
     auto *targets = static_cast<buddy_notify::Targets *>(heap_caps_calloc(1, sizeof(buddy_notify::Targets), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
@@ -129,7 +130,9 @@ void send_photo(const Profile &profile, const Request &request, cJSON *result, c
     if (!ok) return;
     if (!photo_current(request)) { error = "request_cancelled"; return; }
     BuddyVisionFrame frame;
+    photo_mark(PhotoStage::Capture);
     if (!buddy_camera_take_photo(frame)) { error = "camera_unavailable"; return; }
+    photo_mark(PhotoStage::Prepare);
     const size_t bytes = frame.bytes;
     const bool valid = bytes >= 4 && bytes <= 48 * 1024 && frame.jpeg[0] == 0xff && frame.jpeg[1] == 0xd8
         && frame.jpeg[bytes - 2] == 0xff && frame.jpeg[bytes - 1] == 0xd9 && now_ms() - frame.captured_ms < 6000;
@@ -149,6 +152,7 @@ void send_photo(const Profile &profile, const Request &request, cJSON *result, c
     }
     std::memset(frame.jpeg, 0, bytes); heap_caps_free(frame.jpeg);
     if (!wire) { error = valid ? "out_of_memory" : "invalid_photo"; return; }
+    photo_mark(PhotoStage::Upload);
     cJSON *uploaded = photo_current(request) ? http(profile, "/api/media_source/local_source/upload", wire, error, content_type, size) : nullptr;
     std::memset(wire, 0, size); heap_caps_free(wire);
     if (!uploaded) { if (!error) error = "request_cancelled"; return; }
@@ -163,6 +167,7 @@ void send_photo(const Profile &profile, const Request &request, cJSON *result, c
     auto *data = cJSON_AddObjectToObject(payload, "data"); cJSON_AddStringToObject(data, "image", image);
     cJSON_AddStringToObject(data, "clickAction", image); cJSON_AddStringToObject(data, "tag", "jamiryo_photo");
     wire = cJSON_PrintUnformatted(payload); cJSON_Delete(payload);
+    photo_mark(PhotoStage::Notify);
     cJSON *reply = wire ? http(profile, path, wire, error) : nullptr; cJSON_free(wire);
     if (!reply) { if (!error) error = "out_of_memory"; return; }
     if (!cJSON_IsArray(reply)) error = "invalid_notify_response";
@@ -173,6 +178,7 @@ void send_photo(const Profile &profile, const Request &request, cJSON *result, c
         cJSON_AddBoolToObject(result, "notification_requested", true); cJSON_AddNumberToObject(result, "image_bytes", bytes);
         cJSON_AddStringToObject(result, "message", "Home Assistant accepted the photo notification. Phone delivery/display has not been independently confirmed.");
         ESP_LOGI(tag, "HOME_PHOTO: uploaded=%u notification_accepted=1 (one latest authenticated media file)", unsigned(bytes));
+        photo_run.ok = true;
     }
     cJSON_Delete(reply);
 }

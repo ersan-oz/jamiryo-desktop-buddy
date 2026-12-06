@@ -131,8 +131,9 @@ public:
                 const float bottom = hh * (1 - pose.smile) + pose.smile * (-hh + curvature + std::min(7.0f, h));
                 if (y < top || y > bottom) continue;
                 if (pose.dizzy > 0.5f && openness > 0.3f) {
-                    // Crossed eyes remain legible at this small resolution.
-                    if (std::abs(y - x * h / w) > 2 && std::abs(y + x * h / w) > 2) continue;
+                    // Inward-facing chevrons: left > and right < when shaken.
+                    const float edge = (left ? 1.0f : -1.0f) * (hw - 2.0f * std::abs(y) * w / h);
+                    if (std::abs(x - edge) > 2) continue;
                 }
                 pixel(cx + x, cy + y);
             }
@@ -145,9 +146,10 @@ private:
 inline void render_pickup_face(uint8_t *frame, int64_t elapsed_ms)
 {
     FaceCanvas canvas(frame);
+    const auto pose = face_pose(BuddyEmotion::Dizzy);
     const int bob = static_cast<int>(std::lround(std::sin(elapsed_ms * 0.009f)));
-    canvas.at_eye(36, 32 + bob);
-    canvas.at_eye(92, 32 - bob);
+    canvas.eye(36, 32 + bob, pose, true, 1.0f);
+    canvas.eye(92, 32 - bob, pose, false, 1.0f);
 }
 
 inline void render_face(uint8_t *frame, const FacePose &pose, int gaze_x, int gaze_y,

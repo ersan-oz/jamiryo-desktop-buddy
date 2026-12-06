@@ -350,14 +350,17 @@ void motion_task(void *)
                     buddy_display_pickup();
                 } else if (event == BuddyEvent::Shake) motion_shakes.fetch_add(1);
                 else if (event == BuddyEvent::Tilt) motion_tilts.fetch_add(1);
-                if (event != BuddyEvent::None && !buddy_audio_busy()
-                    && !microphone_interacting() && !buddy_head_motion_recent()
-                    && sample.ms - last_audio_end.load() > 400) {
+                // Preserve real IMU events even when handling noise trips VAD.
+                // The network task defers audible reactions until the turn ends.
+                if (event != BuddyEvent::None) {
                     ESP_LOGI(tag, "MOTION_EVENT: %s", clips[static_cast<unsigned>(event)].name);
                     buddy_ai_motion(event);
                     // A temporary disconnect must not revive old recorded phrases.
-                    if (!buddy_ai_configured()) buddy_say(event);
-                    else if (!buddy_ai_ready()) buddy_say(BuddyEvent::Chirp);
+                    if (!buddy_audio_busy() && !microphone_interacting() && !buddy_head_motion_recent()
+                        && sample.ms - last_audio_end.load() > 400) {
+                        if (!buddy_ai_configured()) buddy_say(event);
+                        else if (!buddy_ai_ready()) buddy_say(BuddyEvent::Chirp);
+                    }
                 }
             }
             if (samples % 250 == 0)

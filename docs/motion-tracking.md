@@ -1,4 +1,4 @@
-# Local motion attention — 1.2.20
+# Local motion attention
 
 Automatic head attention now uses localized camera movement rather than requiring
 a detected face. Moving a hand or object in view can attract Jamiryo's head even
@@ -20,6 +20,11 @@ use 35–100 µs of servo pulse width, eased over 850 ms and clamped to the exis
 range. The mounting direction setting is retained. After movement stops, the
 controller holds its last position rather than repeatedly returning to center.
 Normal idle behavior may resume after eight seconds without a correction.
+
+The later output limiter bounds velocity and acceleration across target changes
+and pauses. The 850 ms ramp above is a nominal target schedule: final commanded
+output can take longer to settle. Routine pause/settling uses that commanded
+output, not a shaft sensor. Mounting, power and mechanical loads still matter.
 
 1.2.20 fixes a live integration failure: raw microphone VAD (including room or
 servo noise) used to pause the routine's Track phase and freeze each correction

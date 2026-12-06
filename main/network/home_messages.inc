@@ -157,6 +157,7 @@ void message_tick()
     std::strcpy(m.current_id, m.request.id); m.error[0] = m.reply[0] = m.image[0] = 0; m.state = "processing";
     m.reply_source = "status";
     if (!message_ack(true)) { m.ack_ok = false; m.state = "error"; std::strcpy(m.error, "claim_not_saved"); message_publish(); return; }
+    buddy_idle_activity(); // Explicit HA ask/say/photo/head request is meaningful interaction.
     if (!message_publish()) { message_done("status_unreachable", "İstek başlatılamadı; yeniden gönder."); return; }
     if (m.request.mode == BuddyMessageMode::Head) {
         const auto direction = same(m.request.text, "left") ? BuddyHeadDirection::Left
