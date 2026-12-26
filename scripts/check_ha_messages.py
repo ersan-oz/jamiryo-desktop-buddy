@@ -82,7 +82,7 @@ def main():
     assert run('new', previous=previous, ack=old['id'])['text'] == 'new'
     assert run('🙂' * 100)['text'] == '🙂' * 100
     out = Path(__file__).resolve().parent.parent / '.local' / 'reports'
-    out.mkdir(exist_ok=True)
+    out.mkdir(parents=True, exist_ok=True)
     report = {'pass': True, 'network_requests': 0, 'checks': ['memory card exports and four home slots', 'native string preservation', 'Turkish and emoji JSON',
         'say/photo modes', 'explicit form text required; saved draft never used', 'direct head directions and capability guard', 'expired head request replacement', 'empty/offline/busy rejection', 'escaped JSON size bound', 'pending job guard', 'completed job resubmission']}
     (out / 'ha-script-tests.json').write_text(json.dumps(report, indent=2), encoding='utf-8')
