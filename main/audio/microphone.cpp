@@ -1,4 +1,6 @@
 #include "microphone.h"
+#include "speech_gate.h"
+#include "servo/head_servo.h"
 #include "network/firmware_update.h"
 #include "buddy.h"
 #include "network/gemini_live.h"
@@ -24,9 +26,10 @@ std::atomic<Recording> recording{Recording::Idle};
 std::atomic<bool> ready{false}, probe_requested{false}, cloud_active{false};
 std::atomic<unsigned> current_rms{0}, current_gate{0}, cloud_onsets{0}, qualified_turns{0}, failed_reads{0};
 std::atomic<int64_t> sampled_at{0};
+std::atomic<unsigned> rejected_noise{0}, rejected_motor{0}, last_clear{0}, last_voiced{0};
 int16_t *recording_buffer = nullptr;
 constexpr size_t preroll_frames = 4000; // 250 ms preserves the start of a word.
-int16_t preroll[preroll_frames]{};
+int16_t *preroll = nullptr;
 
 struct Level { double rms; int peak; };
 
@@ -74,7 +77,8 @@ void microphone_task(void *arg)
     size_t preroll_used = 0, preroll_cursor = 0;
     bool cloud_streaming = false;
     unsigned cloud_above = 0;
-    unsigned cloud_voiced_blocks = 0;
+    speech_gate::Evidence evidence{};
+    int64_t motor_until = 0;
     unsigned wake_voiced_blocks = 0;
     int64_t wake_last_sound = 0;
     int64_t cloud_last_sound = 0;
@@ -94,7 +98,7 @@ void microphone_task(void *arg)
         frames += block_frames;
         if (buddy_ota_busy()) {
             cloud_active.store(false); recording.store(Recording::Idle); probe_requested.store(false);
-            cloud_streaming = false; cloud_above = cloud_voiced_blocks = 0;
+            cloud_streaming = false; cloud_above = 0; evidence = {};
             preroll_used = preroll_cursor = 0; above_blocks = wake_voiced_blocks = 0;
             continue;
         }
@@ -102,15 +106,19 @@ void microphone_task(void *arg)
         const int64_t now = esp_timer_get_time() / 1000;
         sampled_at.store(now);
         current_rms.store(static_cast<unsigned>(level.rms));
-        current_gate.store(static_cast<unsigned>(std::max(45.0, noise * 2.5)));
+        const double gate = std::max(75.0, noise * 2.5);
+        current_gate.store(static_cast<unsigned>(gate));
+        if (buddy_head_snapshot().moving) motor_until = now + 144;
+        const bool motor = now < motor_until;
         const bool output_busy = buddy_audio_busy();
         if (output_busy) last_output = now;
-        const bool quiet_output = !output_busy && now - last_output >= 600;
+        // Playback already flushes the codec and waits for the DMA tail.
+        const bool quiet_output = !output_busy && now - last_output >= 160;
         const bool cloud_allowed = buddy_ai_input_allowed() && quiet_output
             && recording.load() == Recording::Idle && !probe_requested.load();
         if (!cloud_allowed) {
             if (cloud_streaming) buddy_ai_pause_microphone();
-            cloud_streaming = false; cloud_above = cloud_voiced_blocks = 0; preroll_used = preroll_cursor = 0;
+            cloud_streaming = false; cloud_above = 0; evidence = {}; preroll_used = preroll_cursor = 0;
             cloud_active.store(false);
         }
 
@@ -189,7 +197,10 @@ void microphone_task(void *arg)
         }
 
         if (calibration_blocks < 100) {
-            noise += level.rms;
+            // A startup sweep must not set the microphone threshold for
+            // the first conversation. Cap isolated handling transients.
+            if (motor) continue;
+            noise += std::min(level.rms, minimum_sound_level);
             if (++calibration_blocks == 100) {
                 noise /= calibration_blocks;
                 ESP_LOGI(tag, "MIC_MONITOR: READY noise_rms=%.0f threshold=%.0f",
@@ -200,7 +211,7 @@ void microphone_task(void *arg)
         // Local waking also works with Wi-Fi/AI unavailable. Ignore the robot's
         // speaker (including its sleepy mumble) and short isolated noise bursts.
         if (now - wake_last_sound >= 600) wake_voiced_blocks = 0;
-        if (level.rms > std::max(45.0, noise * 2.5)) {
+        if (!motor && level.rms > gate) {
             wake_last_sound = now;
             wake_voiced_blocks = std::min(wake_voiced_blocks + 1, 15U);
             if (wake_voiced_blocks >= 15) buddy_idle_activity(false); // Raw sound wakes eyes; only confirmed speech re-arms idle chat.
@@ -211,33 +222,36 @@ void microphone_task(void *arg)
                     preroll[preroll_cursor] = mono[i]; preroll_cursor = (preroll_cursor + 1) % preroll_frames;
                     preroll_used = std::min(preroll_frames, preroll_used + 1);
                 }
-                const double gate = std::max(45.0, noise * 2.5);
                 if (level.rms > gate) {
-                    cloud_voiced_blocks = std::min(cloud_voiced_blocks + 1, 15U);
+                    if (!cloud_streaming && !cloud_above) evidence = {};
+                    const bool vowel = !motor && evidence.voiced < 5 && level.rms > gate*1.18
+                        && speech_gate::periodic(mono);
+                    evidence.add(motor, vowel);
                     ++cloud_above; cloud_last_sound = now;
                     if (cloud_streaming || cloud_above >= 3) buddy_ai_note_speech(!cloud_streaming);
                 }
-                else { cloud_above = 0; if (!cloud_streaming) noise += 0.005 * (level.rms - noise); }
+                else { cloud_above = 0; if (!cloud_streaming && !motor) noise += 0.005 * (level.rms - noise); }
                 if (!cloud_streaming && cloud_above >= 3) {
                     cloud_onsets.fetch_add(1);
                     cloud_streaming = true;
-                    cloud_voiced_blocks = cloud_above;
                     const size_t start = (preroll_cursor + preroll_frames - preroll_used) % preroll_frames;
                     const size_t first = std::min(preroll_used, preroll_frames - start);
                     bool pushed = buddy_ai_push_microphone(preroll + start, first);
                     if (pushed && first < preroll_used) pushed = buddy_ai_push_microphone(preroll, preroll_used - first);
-                    if (!pushed) cloud_streaming = false;
+                    if (!pushed) { cloud_streaming = false; cloud_above = 0; }
                     cloud_active.store(cloud_streaming);
                     ESP_LOGI(tag, "AI_LISTENING: speech onset rms=%.0f", level.rms);
                 } else if (cloud_streaming) {
-                    if (!buddy_ai_push_microphone(mono, block_frames)) cloud_streaming = false;
-                    if (now - cloud_last_sound >= 600) {
-                        // Brief taps/background clicks need not produce a model reply.
-                        // Fifteen voiced blocks are 240 ms of actual speech, excluding preroll.
-                        const bool qualified = cloud_voiced_blocks >= 15;
+                    if (!buddy_ai_push_microphone(mono, block_frames)) {
+                        cloud_streaming = false; cloud_above = 0;
+                    } else if (now - cloud_last_sound >= 600) {
+                        const bool qualified = evidence.enough();
+                        last_clear.store(evidence.clear); last_voiced.store(evidence.voiced);
                         if (qualified) qualified_turns.fetch_add(1);
+                        else if (evidence.motor) rejected_motor.fetch_add(1);
+                        else rejected_noise.fetch_add(1);
                         buddy_ai_pause_microphone(qualified);
-                        cloud_streaming = false; cloud_voiced_blocks = 0; preroll_used = preroll_cursor = 0;
+                        cloud_streaming = false; evidence = {}; preroll_used = preroll_cursor = 0;
                     }
                     cloud_active.store(cloud_streaming);
                 }
@@ -247,7 +261,9 @@ void microphone_task(void *arg)
         // In the saved Gemini mode, waiting/reconnecting/quota errors stay quiet.
         // The legacy "Seni duydum" clip belongs only to unconfigured diagnostics.
         if (buddy_ai_configured()) {
-            above_blocks = 0; noise += 0.005 * (level.rms - noise); continue;
+            above_blocks = 0;
+            if (!motor && level.rms < gate) noise += 0.005 * (level.rms - noise);
+            continue;
         }
         const double threshold = std::max(minimum_sound_level, noise * 3.0);
         if (level.rms > threshold) {
@@ -269,13 +285,14 @@ void microphone_task(void *arg)
 bool microphone_start(esp_codec_dev_handle_t codec)
 {
     recording_buffer = static_cast<int16_t *>(heap_caps_malloc(
-        recording_frames * sizeof(int16_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+        (recording_frames + preroll_frames) * sizeof(int16_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
     if (!recording_buffer) return false;
+    preroll = recording_buffer + recording_frames;
     ready.store(true);
     if (xTaskCreate(microphone_task, "buddy_mic", 6144, codec, 5, nullptr) != pdPASS) {
         ready.store(false);
         heap_caps_free(recording_buffer);
-        recording_buffer = nullptr;
+        recording_buffer = preroll = nullptr;
         return false;
     }
     ESP_LOGI(tag, "MIC_INIT: PASS 16000Hz mono gain=24dB record_limit=5s");
@@ -289,6 +306,7 @@ BuddyMicrophoneSnapshot microphone_snapshot()
     const auto sampled = sampled_at.load();
     return {ready.load(), cloud_active.load(), current_rms.load(), current_gate.load(),
         cloud_onsets.load(), qualified_turns.load(), failed_reads.load(),
+        rejected_noise.load(), rejected_motor.load(), last_clear.load(), last_voiced.load(),
         sampled ? esp_timer_get_time()/1000-sampled : -1};
 }
 bool microphone_request_recording()

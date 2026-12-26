@@ -17,13 +17,14 @@
 #include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "esp_timer.h"
+#include "esp_random.h"
+#include "psa/crypto.h"
+#include "network/home_assistant.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
 #include "freertos/semphr.h"
 #include "nvs.h"
 #include "nvs_flash.h"
-
-// Public snapshot does not embed portrait test fixtures.
 
 namespace {
 using namespace buddy_faces;
@@ -48,6 +49,29 @@ GreetingCadence<capacity> greetings;
 // Guarded by the database mutex, read by the network task before speaking.
 char confirmed_name[name_size]{};
 int64_t confirmed_at = 0;
+// Never reuse a silent bystander's previous idle recognition for speech.
+std::atomic<int64_t> utterance{0};
+int64_t scan_turn=0, next_turn_frame=0, evidence_at=0;
+int evidence_index=-1;
+unsigned evidence_count=0;
+bool ambiguous=false;
+uint8_t link_salt[32]{};
+bool link_ready=false;
+
+void init_links()
+{
+    nvs_handle_t h;
+    if (nvs_open_from_partition(partition,space,NVS_READWRITE,&h)!=ESP_OK) return;
+    size_t len=sizeof(link_salt);
+    auto rc=nvs_get_blob(h,"link_salt",link_salt,&len);
+    if (rc==ESP_ERR_NVS_NOT_FOUND) {
+        esp_fill_random(link_salt,sizeof(link_salt));
+        rc=nvs_set_blob(h,"link_salt",link_salt,sizeof(link_salt));
+        if (rc==ESP_OK) rc=nvs_commit(h);
+    }
+    nvs_close(h);
+    link_ready=rc==ESP_OK && len==sizeof(link_salt);
+}
 int64_t last_frame = 0, last_known = 0;
 float last_similarity = 0;
 char last_name[name_size]{};
@@ -91,7 +115,7 @@ bool commit()
     const auto result = save(space, *working);
     if (result != ESP_OK) { ++errors; ESP_LOGW(tag, "FACE_STORAGE: WRITE_ERROR code=%s", esp_err_to_name(result)); return false; }
     xSemaphoreTake(mutex, portMAX_DELAY); *database = *working;
-    confirmed_name[0] = 0; confirmed_at = 0; xSemaphoreGive(mutex);
+    confirmed_name[0] = 0; confirmed_at = 0; evidence_count=0; evidence_index=-1; evidence_at=0; xSemaphoreGive(mutex);
     saved_count.store(working->count); ++writes; candidate = -1; stable_count = 0;
     greetings.reset_profiles();
     return true;
@@ -182,7 +206,7 @@ bool self_test()
     feature[0] = 0; feature[10] = 1; ok &= match(*test, feature).index == -1;
     feature[10] = 0; feature[0] = feature[1] = std::sqrt(0.5f); ok &= match(*test, feature).index == -1;
     feature[0] = 2; ok &= !valid_feature(feature);
-    ok &= !valid_name("bad\nname") && valid_name("Örnek") && !valid_name("all");
+    ok &= !valid_name("bad\nname") && valid_name("Example") && !valid_name("all");
     ok &= save("test", *test) == ESP_OK;
     new (readback) Database{};
     ok &= load("test", *readback) == ESP_OK && !std::memcmp(test, readback, sizeof(Database));
@@ -198,7 +222,7 @@ bool self_test()
         if (blank) {
             dl::image::img_t image{blank, 320, 240, dl::image::DL_IMAGE_PIX_TYPE_RGB565BE};
             ok &= detector->run(image).empty(); heap_caps_free(blank);
-            // Device-local face accuracy requires consented samples.
+            /* Public build has no portrait fixtures. */
         } else ok = false;
     } else ok = false;
     std::memset(static_cast<void *>(test), 0, sizeof(Database)); std::memset(static_cast<void *>(readback), 0, sizeof(Database));
@@ -211,7 +235,14 @@ void finish_identify(const char *error = nullptr)
     cJSON_AddBoolToObject(result, "available", !error);
     cJSON_AddStringToObject(result, "status", error ? error : last_state);
     cJSON_AddNumberToObject(result, "face_count", error ? 0 : last_count);
-    if (!error && equal(last_state, "known")) cJSON_AddStringToObject(result, "name", last_name);
+    if (!error && equal(last_state, "known")) {
+        cJSON_AddStringToObject(result, "name", last_name);
+        const auto turn=utterance.load();
+        const bool same_person=buddy_voice_and_face() && turn && scan_turn==turn
+            && now_ms()-turn<22000 && evidence_index>=0 && evidence_count>=2
+            && !ambiguous && find(*database,last_name)==evidence_index;
+        cJSON_AddBoolToObject(result,"same_voice_and_face",same_person);
+    }
     cJSON_AddNumberToObject(result, "age_ms", error ? 0 : now_ms() - last_frame);
     reply(identify_request, result); identify_waiting = false;
 }
@@ -240,6 +271,7 @@ bool buddy_faces_start(BuddyMemoryReply sink)
     database = new (a) Database{}; working = new (b) Database{}; enrollment = new (c) Person{};
     esp_err_t result = nvs_flash_init_partition(partition);
     if (result == ESP_OK) result = load(space, *database);
+    if (result==ESP_OK) init_links();
     storage_ready.store(result == ESP_OK); saved_count.store(result == ESP_OK ? database->count : 0);
     nvs_handle_t handle;
     if (result == ESP_OK && nvs_open_from_partition(partition, space, NVS_READONLY, &handle) == ESP_OK) {
@@ -303,8 +335,51 @@ void buddy_faces_tick()
     reply(request, result);
     if (request.action == Action::Forget) ESP_LOGI(tag, "FACE_FORGET: applied=%d changed=%d profiles=%u (names withheld)", applied, applied && changed, saved_count.load());
 }
+unsigned buddy_faces_registered() { return saved_count.load(); }
+void buddy_faces_speech_begin() { utterance.store(now_ms()); }
+
+// Only the camera task performs inference. During speech, sample at a
+// bounded cadence without borrowing the face tool or emitting greetings.
+static bool speech_frame(int64_t now)
+{
+    const auto turn=utterance.load();
+    return turn>0 && saved_count.load() && link_ready && microphone_interacting()
+        && now>=turn+190 && now-turn<13000 && !buddy_faces_exclusive_capture()
+        && !buddy_head_motion_recent();
+}
+bool buddy_faces_voice_observation(unsigned home, const char *server, char (&token)[33], bool &multiple)
+{
+    token[0]=0; multiple=false;
+    if (!link_ready || !storage_ready.load() || !enabled.load() || !buddy_camera_enabled()
+        || !home || !server || buddy_faces_exclusive_capture()) return false;
+    xSemaphoreTake(mutex,portMAX_DELAY);
+    const auto turn=utterance.load(), age=now_ms()-evidence_at;
+    const bool current=turn>0 && scan_turn==turn && age>=0 && age<=2400 && evidence_at>=turn;
+    multiple=turn>0 && scan_turn==turn && ambiguous;
+    bool ok=current && !multiple && evidence_count>=2 && evidence_index>=0
+        && unsigned(evidence_index)<database->count;
+    if (ok) {
+        // A salted, installation-specific handle changes on re-enrollment.
+        // The name, samples and salt stay on the robot.
+        psa_hash_operation_t hash=PSA_HASH_OPERATION_INIT;
+        uint8_t out[32]{}; size_t len=0;
+        const auto &person=database->people[evidence_index];
+        ok=psa_crypto_init()==PSA_SUCCESS && psa_hash_setup(&hash,PSA_ALG_SHA_256)==PSA_SUCCESS
+            && psa_hash_update(&hash,link_salt,sizeof(link_salt))==PSA_SUCCESS
+            && psa_hash_update(&hash,reinterpret_cast<const uint8_t*>(&home),sizeof(home))==PSA_SUCCESS
+            && psa_hash_update(&hash,reinterpret_cast<const uint8_t*>(server),std::strlen(server))==PSA_SUCCESS
+            && psa_hash_update(&hash,reinterpret_cast<const uint8_t*>(&person),sizeof(person))==PSA_SUCCESS
+            && psa_hash_finish(&hash,out,sizeof(out),&len)==PSA_SUCCESS && len==32;
+        psa_hash_abort(&hash);
+        if (ok) for (int i=0;i<16;i++) std::snprintf(token+i*2,3,"%02x",out[i]);
+    }
+    xSemaphoreGive(mutex);
+    return ok;
+}
 bool buddy_faces_wants_frame(int64_t now, bool otherwise_idle)
 {
+    if (storage_ready.load() && enabled.load() && buddy_camera_enabled() && !buddy_audio_busy()
+        && speech_frame(now)) return now>=next_turn_frame;
     if (!storage_ready.load() || !enabled.load() || !buddy_camera_enabled() || now < next_scan || buddy_audio_busy() || microphone_interacting()) return false;
     if (enrolling.load()) return enrollment_samples.load() < samples_per_person;
     return identify_waiting || otherwise_idle;
@@ -326,7 +401,10 @@ void buddy_faces_process(uint8_t *pixels, unsigned width, unsigned height, bool 
     }
     const int64_t started = now_ms();
     if (person_generation) next_person_scan = started + 300;
-    if (recognize) next_scan = started + (enrolling.load() ? 1500 : 3000);
+    const bool for_voice=recognize && speech_frame(started);
+    const auto turn=utterance.load();
+    if (for_voice) next_turn_frame=started+610;
+    else if (recognize) next_scan = started + (enrolling.load() ? 1500 : 3000);
     dl::image::img_t image{pixels, static_cast<uint16_t>(width), static_cast<uint16_t>(height), dl::image::DL_IMAGE_PIX_TYPE_RGB565BE};
     auto &detected = detector->run(image);
     if (person_generation) {
@@ -350,6 +428,26 @@ void buddy_faces_process(uint8_t *pixels, unsigned width, unsigned height, bool 
     const bool adequate = face && face->box.size() == 4 && face->keypoint.size() == 10
         && face->score >= 0.65f && face->box[2] - face->box[0] >= (enrolling.load() ? 65 : 45)
         && face->box[3] - face->box[1] >= (enrolling.load() ? 65 : 45);
+    if (for_voice) {
+        int found=-1;
+        if (adequate && !buddy_audio_busy() && models()) {
+            auto *feature=extractor->run(image,face->keypoint);
+            const float *values=feature && feature->get_size()==dimensions ? feature->get_element_ptr<float>() : nullptr;
+            if (valid_feature(values)) { snapshot(*working); found=match(*working,values).index; }
+        }
+        xSemaphoreTake(mutex,portMAX_DELAY);
+        if (scan_turn!=turn) {
+            scan_turn=turn; evidence_index=-1; evidence_count=0; ambiguous=false;
+        }
+        if (detected.size()>1 || (found>=0 && evidence_index>=0 && evidence_index!=found)) ambiguous=true;
+        if (found<0) evidence_count=0;
+        else { evidence_index=found; ++evidence_count; }
+        evidence_at=started;
+        confirmed_name[0]=0; confirmed_at=0;
+        xSemaphoreGive(mutex);
+        candidate=-1; stable_count=0;
+        return;
+    }
     if (adequate && (enrolling.load() || saved_count.load() > 0) && !buddy_audio_busy() && !microphone_interacting()) {
         dl::TensorBase *feature = models() ? extractor->run(image, face->keypoint) : nullptr;
         const float *values = feature && feature->get_size() == dimensions ? feature->get_element_ptr<float>() : nullptr;

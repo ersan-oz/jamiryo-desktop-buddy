@@ -90,8 +90,7 @@ keep priority. See [motion tracking](motion-tracking.md).
 
 ## Memory and familiar faces
 
-Persistent explicit notes/preferences use NVS. The selected information may be
-provided to Gemini for context. It does not change model weights. There is no
+Matched speakers use separate HA Local To-do lists for persistent preferences. The selected information may be provided to Gemini for context. See [personal memory](../home-assistant/MEMORY.md). It does not change model weights. There is no
 claim of autonomous online training or unlimited conversation memory.
 
 Face enrollment explicitly associates a user-chosen label with local feature

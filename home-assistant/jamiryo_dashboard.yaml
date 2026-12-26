@@ -11,33 +11,22 @@
           "cards": [
             {
               "type": "markdown",
-              "content": "# Jamiryo\nWrite a message, choose what to do, then press **Send message**.\n\n**Ask Jamiryo:** get an answer.\n\n**Read aloud at home:** play your text through the robot speaker."
-            },
-            {
-              "type": "entities",
-              "title": "Your message",
-              "show_header_toggle": false,
-              "entities": [
-                {
-                  "entity": "input_text.jamiryo_message",
-                  "name": "Your message",
-                  "icon": "mdi:message-text-outline"
-                },
-                {
-                  "entity": "input_select.jamiryo_mode",
-                  "name": "What should it do?",
-                  "icon": "mdi:format-list-bulleted"
-                }
-              ]
+              "content": "# Jamiryo\nOpen the message form, select an action and enter a new message. Run the script to send it."
             },
             {
               "type": "button",
-              "name": "Send message",
-              "show_icon": false,
+              "name": "Write and send message",
+              "icon": "mdi:message-text-outline",
               "show_state": false,
               "tap_action": {
-                "action": "perform-action",
-                "perform_action": "script.jamiryo_send"
+                "action": "more-info",
+                "entity": "script.jamiryo_send"
+              },
+              "hold_action": {
+                "action": "none"
+              },
+              "double_tap_action": {
+                "action": "none"
               }
             }
           ]
@@ -48,16 +37,17 @@
             {
               "type": "markdown",
               "title": "Status",
-              "content": "{% set t = state_attr('sensor.jamiryo_messenger','last_seen') | float(0) %}\n{% set s = states('sensor.jamiryo_messenger') %}\n**Status:** {% if as_timestamp(now()) - t > 45 %}Offline or not ready yet.{% else %}{{ {'ready':'Connected and ready','processing':'Processing...','done':'Done','error':'Request failed'}.get(s,s) }}{% endif %}\n{% set error = state_attr('sensor.jamiryo_messenger','error') %}\n{% if error %}\n{{ {'queue_timeout':'The voice connection was not ready in time. Wait briefly, then send again.',\n'reply_timeout':'The voice reply did not finish. You can send again.',\n'playback_timeout':'Playback did not finish. You can send again.',\n'speech_interrupted':'Reading was interrupted. Send again if you want the complete message.',\n'connection_lost':'The voice connection was lost. Wait until ready, then send again.',\n'missing_audio':'No speech audio was produced. Send the message again.',\n'missing_reply_text':'No written reply was received. Try again when ready.',\n'previous_result_unconfirmed':'The robot restarted during the previous request. It will not replay it automatically.'}.get(error,'The request could not be completed. Try again when the robot is ready.') }}\n{% endif %}\n{% if state_attr('sensor.jamiryo_messenger','notification_error') %}Phone delivery could not be requested. The reply remains below.{% endif %}"
+              "content": "{% set t = state_attr('sensor.jamiryo_messenger','last_seen') | float(0) %}\n{% set s = states('sensor.jamiryo_messenger') %}\n{% if as_timestamp(now()) - t > 45 %}\n**Durum:** Çevrimdışı veya henüz hazır değil.\n{% else %}\n**Durum:** {{ {'ready':'Bağlı ve hazır','processing':'İşleniyor…','done':'Tamamlandı','error':'İşlem tamamlanamadı'}.get(s,s) }}\n{% endif %}\n{% if state_attr('sensor.jamiryo_messenger','error') %}\n{% set error = state_attr('sensor.jamiryo_messenger','error') %}\n{{ {'queue_timeout':'Ses bağlantısı zamanında hazır olmadı. Biraz bekleyip mesajı yeniden gönder.',\n    'reply_timeout':'Sesli yanıt tamamlanamadı. Mesajı yeniden gönderebilirsin.',\n    'playback_timeout':'Hoparlörde oynatma tamamlanamadı. Mesajı yeniden gönderebilirsin.',\n    'speech_interrupted':'Sesli okuma yarıda kesildi. Tamamını okutmak için yeniden gönder.',\n    'connection_lost':'Ses bağlantısı koptu. Bağlantı hazır olunca yeniden gönder.',\n    'missing_audio':'Konuşma sesi üretilemedi. Mesajı yeniden gönder.',\n    'missing_reply_text':'Yanıt alınamadı. Mesajı yeniden gönder.',\n    'head_busy':'Kafa şu anda meşgul; biraz sonra yeniden dene.',\n    'head_unavailable':'Kafa motoru hazır değil. Robotun bağlantısını kontrol et.',\n    'previous_result_unconfirmed':'Önceki işlem sırasında robot yeniden başladı. Mesaj kendiliğinden tekrarlanmaz; gerekiyorsa yeniden gönder.'}.get(error,'İşlem tamamlanamadı. Robot hazır olduğunda yeniden dene.') }}\n{% endif %}\n{% if state_attr('sensor.jamiryo_messenger','notification_error') %}\nTelefon bildirimi gönderilemedi: `{{ state_attr('sensor.jamiryo_messenger','notification_error') }}`. Yanıt aşağıdadır.\n{% endif %}"
             },
             {
               "type": "markdown",
-              "title": "Last reply / read-aloud text",
-              "content": "<p>{{ (state_attr('sensor.jamiryo_messenger','reply') or 'No reply yet.') | e | replace('\\n','<br>') }}</p>\n{% if state_attr('sensor.jamiryo_messenger','reply_source') == 'requested_text' %}Audio was played. No speech transcript was returned, so your requested text is shown.{% endif %}"
+              "title": "Latest reply / spoken text",
+              "content": "<p>{{ (state_attr('sensor.jamiryo_messenger','reply') or 'Henüz bir cevap yok.') | e | replace('\\n','<br>') }}</p>\n{% if state_attr('sensor.jamiryo_messenger','reply_source') == 'requested_text' %}Ses oynatıldı. Konuşma dökümü alınamadığı için gönderdiğin metin gösteriliyor.{% endif %}"
             },
             {
               "type": "button",
               "name": "Request photo",
+              "icon": "mdi:camera",
               "show_icon": false,
               "show_state": false,
               "tap_action": {
@@ -75,7 +65,7 @@
                 {
                   "type": "button",
                   "name": "Left",
-                  "icon": "mdi:arrow-left-bold",
+                  "icon": "mdi:arrow-left",
                   "show_state": false,
                   "tap_action": {
                     "action": "perform-action",
@@ -84,12 +74,18 @@
                       "mode": "head",
                       "message": "left"
                     }
+                  },
+                  "hold_action": {
+                    "action": "none"
+                  },
+                  "double_tap_action": {
+                    "action": "none"
                   }
                 },
                 {
                   "type": "button",
                   "name": "Center",
-                  "icon": "mdi:crosshairs",
+                  "icon": "mdi:crosshairs-gps",
                   "show_state": false,
                   "tap_action": {
                     "action": "perform-action",
@@ -98,12 +94,18 @@
                       "mode": "head",
                       "message": "center"
                     }
+                  },
+                  "hold_action": {
+                    "action": "none"
+                  },
+                  "double_tap_action": {
+                    "action": "none"
                   }
                 },
                 {
                   "type": "button",
                   "name": "Right",
-                  "icon": "mdi:arrow-right-bold",
+                  "icon": "mdi:arrow-right",
                   "show_state": false,
                   "tap_action": {
                     "action": "perform-action",
@@ -112,19 +114,115 @@
                       "mode": "head",
                       "message": "right"
                     }
+                  },
+                  "hold_action": {
+                    "action": "none"
+                  },
+                  "double_tap_action": {
+                    "action": "none"
                   }
                 }
               ]
             },
             {
               "type": "markdown",
-              "content": "{% set image = state_attr('sensor.jamiryo_messenger','image') %}{% if image %}[Open the latest photo]({{ image }}){% endif %}"
+              "content": "{% set image = state_attr('sensor.jamiryo_messenger','image') %}{% if image %}[Son fotoğrafı aç]({{ image }}){% endif %}"
             }
           ]
         },
         {
           "type": "markdown",
-          "content": "Up to 140 characters; JSON escaping can reduce the usable length. Wait for the current request to finish. A person at home can explicitly say **Telefonuma mesaj gönder: ...** to send a phone reply. Ordinary room speech is not forwarded.\n\nPhotos go to the phone selected in robot setup. Away from home, connect to Home Assistant through your existing private access such as Tailscale."
+          "content": "Send short messages up to 140 characters. The robot can send replies and photos via the configured Home Assistant phone notification."
+        }
+      ]
+    },
+    {
+      "title": "Memory",
+      "path": "hafiza",
+      "icon": "mdi:brain",
+      "cards": [
+        {
+          "type": "vertical-stack",
+          "cards": [
+            {
+              "type": "markdown",
+              "content": "## Personal memory\n[People](/jamiryo-mesaj/kisiler) · [Personal note lists](/todo)\nRecognized speakers can save durable preferences automatically. Deletion requires verbal confirmation. Mark the pause-learning row to disable automatic saving."
+            },
+            {
+              "type": "conditional",
+              "conditions": [
+                {
+                  "condition": "state",
+                  "entity": "todo.jamiryo_hafiza_1",
+                  "state_not": "unknown"
+                }
+              ],
+              "card": {
+                "type": "todo-list",
+                "entity": "todo.jamiryo_hafiza_1",
+                "hide_create": true,
+                "title": "Legacy shared list · Home 1"
+              }
+            },
+            {
+              "type": "conditional",
+              "conditions": [
+                {
+                  "condition": "state",
+                  "entity": "todo.jamiryo_hafiza_2",
+                  "state_not": "unknown"
+                }
+              ],
+              "card": {
+                "type": "todo-list",
+                "entity": "todo.jamiryo_hafiza_2",
+                "hide_create": true,
+                "title": "Legacy shared list · Home 2"
+              }
+            },
+            {
+              "type": "conditional",
+              "conditions": [
+                {
+                  "condition": "state",
+                  "entity": "todo.jamiryo_hafiza_3",
+                  "state_not": "unknown"
+                }
+              ],
+              "card": {
+                "type": "todo-list",
+                "entity": "todo.jamiryo_hafiza_3",
+                "hide_create": true,
+                "title": "Legacy shared list · Home 3"
+              }
+            },
+            {
+              "type": "conditional",
+              "conditions": [
+                {
+                  "condition": "state",
+                  "entity": "todo.jamiryo_hafiza_4",
+                  "state_not": "unknown"
+                }
+              ],
+              "card": {
+                "type": "todo-list",
+                "entity": "todo.jamiryo_hafiza_4",
+                "hide_create": true,
+                "title": "Legacy shared list · Home 4"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "title": "People",
+      "path": "kisiler",
+      "type": "masonry",
+      "cards": [
+        {
+          "type": "custom:jamiryo-people"
         }
       ]
     }

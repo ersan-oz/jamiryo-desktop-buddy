@@ -21,6 +21,8 @@ a firmware binary or modified dependency.
 | ESP-DL and pretrained model packages | 3.3.13 reference resolution | [ESP-DL components and model notices](https://github.com/espressif/esp-dl) |
 | Jinja2 / pyserial (host tools) | requirements-dev.txt | [Jinja](https://github.com/pallets/jinja), [pyserial](https://github.com/pyserial/pyserial) |
 
+The Home Assistant voice encoder includes inference tensors from [Resemblyzer 0.1.4](https://github.com/resemble-ai/Resemblyzer), with its [license](home-assistant/custom_components/jamiryo_voice/LICENSE-Resemblyzer). The tensors match the pinned distribution and are not trained on household recordings. NumPy is used for local inference.
+
 Gemini, Google, Home Assistant, ESP32, M5Stack and other names belong to their
 respective owners. This project is independent and does not imply endorsement.
 Google API usage and model access follow the [Gemini API terms](https://ai.google.dev/gemini-api/terms).

@@ -1,3 +1,4 @@
+#include "message_order.h"
 // Included after home_photo.inc: only the existing home worker performs HTTP.
 struct MessageAck {
     uint32_t magic = 0x4a4d5331, phase = 0;
@@ -9,6 +10,7 @@ struct HomeMessages {
     BuddyMessageRequest request;
     BuddyMessageResult result;
     char slot[16]{}, current_id[33]{}, reply[2049]{}, error[48]{}, image[160]{};
+    char bound_name[48]{}, bound_url[192]{};
     const char *state = "ready";
     const char *reply_source = "status";
     int64_t poll_at = 0, publish_at = 0, server_ms = 0;
@@ -35,10 +37,13 @@ bool message_ack(bool save)
     bool ok;
     if (save) ok = nvs_set_blob(handle, m.slot, &m.ack, sizeof(m.ack)) == ESP_OK && nvs_commit(handle) == ESP_OK;
     else {
+        m.ack = MessageAck{};
         size_t size = sizeof(m.ack); const auto e = nvs_get_blob(handle, m.slot, &m.ack, &size);
         ok = e == ESP_ERR_NVS_NOT_FOUND || (e == ESP_OK && size == sizeof(m.ack) && m.ack.magic == 0x4a4d5331
             && m.ack.phase <= 3 && std::memchr(m.ack.name, 0, sizeof(m.ack.name)) && std::memchr(m.ack.url, 0, sizeof(m.ack.url))
-            && std::memchr(m.ack.id, 0, sizeof(m.ack.id)) && same(m.ack.name, m.home.name));
+            && std::memchr(m.ack.id, 0, sizeof(m.ack.id)) && same(m.ack.name, m.home.name)
+            && same(m.ack.url,m.home.url) && message_id_digits(m.ack.id));
+        if (!ok) m.ack = MessageAck{};
     }
     nvs_close(handle); return ok;
 }
@@ -120,10 +125,14 @@ void message_tick()
     m.poll_at = now_ms() + 3000;
     // This PSRAM profile snapshot avoids adding a 1.8 KiB local to the worker.
     if (!active_profile(m.home)) { m.poll_at = now_ms() + 30000; return; }
+    if (m.bound && (!same(m.bound_name,m.home.name) || !same(m.bound_url,m.home.url))) {
+        m.bound = m.ack_ok = false; m.ack = MessageAck{};
+        m.current_id[0] = m.reply[0] = m.error[0] = m.image[0] = 0; m.state = "ready";
+    }
     if (!m.bound) {
         if (!message_slot(m.home, m.slot)) return;
         m.ack_ok = message_ack(false); m.bound = true;
-        if (!m.ack_ok) m.ack = MessageAck{};
+        std::strcpy(m.bound_name,m.home.name); std::strcpy(m.bound_url,m.home.url);
         std::strcpy(m.current_id, m.ack.id);
         if (!m.ack_ok) { m.state = "error"; std::strcpy(m.error, "message_storage_unavailable"); }
         else if (m.ack.phase == 1) { m.state = "error"; std::strcpy(m.error, "previous_result_unconfirmed"); }
@@ -145,7 +154,7 @@ void message_tick()
     auto *job = !std::strncmp(wire, "J1:", 3) && !std::strstr(wire, "\\u0000") ? cJSON_Parse(wire + 3) : nullptr;
     const bool valid = buddy_message_decode(job, m.server_now, m.request);
     cJSON_Delete(job); cJSON_Delete(root);
-    if (!valid || same(m.request.id, m.ack.id)) {
+    if (!valid || !message_is_newer(m.request.id, m.ack.id)) {
         if (now_ms() >= m.publish_at) message_publish();
         return;
     }

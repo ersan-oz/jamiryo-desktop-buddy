@@ -18,18 +18,12 @@ behavior runs on an M5Stack AtomS3R-CAM with an Echo/Voice Base. Gemini Live
 handles online conversation, and Home Assistant connects the robot to your home.
 
 This is a hobby prototype and a source release, rather than a finished consumer
-product. The public snapshot is **1.2.45-public1**. See [validation and known
+product. The public snapshot is **1.2.64-public1**. See [validation and known
 limits](docs/status.md) before flashing or relying on a feature.
 
 ## Latest update
 
-Version 1.2.45 brings the recent prototype work into this source-only public
-fork: Gemini 3.8 Live/Puck input and connection recovery, gentler head output,
-conversation starters based on fresh camera views, safer photo/voice handoff,
-and inward `> <` eyes for both pickup and shaking. The public persona remains
-generalized. See [Live audio](docs/live-audio.md), [idle conversation](docs/idle-conversation.md)
-and [release notes](CHANGELOG.md). A reported missing pickup spoken line is
-still an open issue; changing its eye shape did not fix that speech path.
+Version 1.2.64 adds reliable remote read-aloud requests, conversational context across Live reconnects, local Home Assistant personal memory, voice enrollment, and face-to-voice linking via the People tab. See [CHANGELOG.md](CHANGELOG.md) and [personal memory setup](home-assistant/MEMORY.md). Individual live face-and-voice pairing is still awaiting physical confirmation.
 
 ## What it can do
 
@@ -42,7 +36,7 @@ still an open issue; changing its eye shape did not fix that speech path.
 | Camera interaction | On-demand visual questions; object searches compare three stopped head positions and aim toward the selected view |
 | Idle conversation | After about two minutes without meaningful interaction, one fresh three-view scan can prompt a short question about a visible object |
 | Optional familiar faces | Explicit local enrollment, feature matching and occasional name-based greetings |
-| Small persistent memory | Explicit user facts/preferences in NVS; this does not retrain an AI model |
+| Small persistent memory | Home-scoped personal notes in HA with automatic saving for matched speakers |
 | Home Assistant | Entity discovery, explicit Assist commands and a fresh camera photo sent through a registered phone notification |
 | Wi-Fi updates | Paired, authenticated LAN OTA with image/model checks, A/B application slots and boot confirmation |
 | Remote message panel | Native HA dashboard for questions, spoken messages and photo requests; prototype delivery tested, with step-by-step English/Turkish setup |
@@ -191,3 +185,7 @@ Keep credentials and private captures out of issues, screenshots and commits.
 Project code, documentation and the supplied product image use the [MIT
 license](LICENSE); dependencies and model assets retain their own licenses,
 listed in [third-party notices](THIRD_PARTY_NOTICES.md).
+
+
+## Personal memory and people (1.2.64)
+Install the complete Jamiryo Voice custom component and the three-view dashboard (Sohbet, Hafıza, Kişiler). See [setup and privacy](home-assistant/MEMORY.md).

@@ -12,6 +12,7 @@ bool buddy_messenger_queue(const BuddyMessageRequest &request);
 bool buddy_messenger_take(BuddyMessageRequest &request);
 // Reserve the conversational floor from queue acceptance through playback/result.
 bool buddy_messenger_pending();
+bool buddy_messenger_owns(const char *request_id);
 bool buddy_messenger_generating();
 bool buddy_messenger_reading();
 void buddy_messenger_text(const char *text);

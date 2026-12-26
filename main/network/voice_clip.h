@@ -52,22 +52,38 @@ constexpr bool voice_clip_self_test()
 }
 static_assert(voice_clip_self_test(), "Completed voice turns must be bounded, qualified, erased on reset, and never submitted after overflow");
 
-// Native audio may acknowledge a clip with a control transcript and zero PCM
-// rather than a tool call. Match the whole notice, never a quoted user sentence.
-constexpr bool no_speech_notice(const char *text)
-{
-    if (!text) return false;
-    const auto space = [](char c) constexpr { return c==' ' || c=='\r' || c=='\n' || c=='\t'; };
-    while (space(*text)) ++text;
-    constexpr char marker[] = "<no speech>";
-    for (unsigned i=0;i<sizeof(marker)-1;++i) if (*text++ != marker[i]) return false;
-    while (space(*text)) ++text;
-    if (!*text) return true;
-    constexpr char pause[] = "{pause}";
-    for (unsigned i=0;i<sizeof(pause)-1;++i) if (*text++ != pause[i]) return false;
-    while (space(*text)) ++text;
-    return !*text;
+// A control notice may span output transcription chunks, including chunks
+// received after the first PCM. Match only the entire response. Store no text.
+class VoiceNotice {
+    static constexpr const char *patterns[] = {"nospeech","noses","nospeechpause","nosespause"};
+    unsigned candidates = 15, pos = 0;
+public:
+    constexpr void feed(const char *text) {
+        while (text && *text && candidates) {
+            char c = *text++;
+            if (c==' ' || c=='\n' || c=='\t' || c=='\r' || c=='<' || c=='>' ||
+                c=='{' || c=='}' || c=='[' || c==']' || c=='_' || c=='.' || c=='!') continue;
+            if (c>='A' && c<='Z') c += 'a'-'A';
+            for (unsigned i=0; i<4; ++i)
+                if ((candidates & (1u<<i)) && patterns[i][pos]!=c) candidates &= ~(1u<<i);
+            ++pos;
+        }
+    }
+    constexpr bool complete() const {
+        for (unsigned i=0; i<4; ++i)
+            if ((candidates & (1u<<i)) && !patterns[i][pos]) return true;
+        return false;
+    }
+};
+constexpr bool notice_test() {
+    VoiceNotice notice;
+    notice.feed(" <NO"); notice.feed(" spe"); notice.feed("ech>{pause}");
+    if (!notice.complete()) return false;
+    notice.feed(" sonra"); if (notice.complete()) return false;
+    notice = {}; notice.feed("No "); notice.feed("ses.");
+    if (!notice.complete()) return false;
+    notice = {}; notice.feed("Say <no speech>");
+    if (notice.complete()) return false;
+    notice = {}; notice.feed("Ses yok."); return !notice.complete();
 }
-static_assert(no_speech_notice("<no speech>{pause}") && no_speech_notice(" <no speech> \n")
-    && !no_speech_notice("{pause}") && !no_speech_notice("Say <no speech>")
-    && !no_speech_notice("<no speech> hello") && !no_speech_notice(""));
+static_assert(notice_test());

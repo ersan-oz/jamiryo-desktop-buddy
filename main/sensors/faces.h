@@ -9,6 +9,10 @@ struct BuddyFaceEvent {
     int64_t time_ms = 0;
 };
 bool buddy_faces_start(BuddyMemoryReply reply); // Local storage; models load only in camera task.
+void buddy_faces_speech_begin();
+// Returned token is a local, per-home pseudonym for this utterance only.
+bool buddy_faces_voice_observation(unsigned home, const char *server, char (&token)[33], bool &multiple);
+unsigned buddy_faces_registered();
 void buddy_faces_tick(); // Only the camera task owns models and storage mutations.
 bool buddy_faces_wants_frame(int64_t now, bool otherwise_idle);
 bool buddy_faces_tracking_enabled();

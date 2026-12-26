@@ -3,6 +3,8 @@
 Bu klasör birbiriyle eşleşen **Türkçe** settir. Ana klasördeki İngilizce dosyalarla
 karıştırma. Ev profilini robota kaydetmek paneli HA'ya otomatik kurmaz.
 
+Tam pano için custom_components/jamiryo_voice klasörünü model ve JS dosyalarıyla HA /config/custom_components içine kopyala, Core’u yeniden başlat ve Jamiryo Voice entegrasyonunu ekle. [Kişiler ve hafıza kurulumunu](HAFIZA.md) izle.
+
 1. Jamiryo kurulumunda evin 2,4 GHz Wi-Fi bilgilerini, kendi Gemini anahtarını,
    yerel HA adresini ve HA erişim anahtarını kaydet. Ev Wi-Fi'sine geri dön.
 2. **Ayarlar → Cihazlar ve Hizmetler → Yardımcılar** bölümünde oluştur:
@@ -53,3 +55,7 @@ yanıtı gerekmez. Mevcut kurulumda betik ve panoyu birlikte güncelle; yardımc
 ve üç açılır liste seçeneği aynı kalır. İstek yaklaşık 20 saniye yönü korur.
 Özel panoya yalnız [tuş satırını](jamiryo_head_buttons.yaml) ekleyebilirsin, fakat
 gönder betiğini de yenilemelisin. [Ayrıntılı İngilizce rehber](../head-controls.md).
+
+
+## Personal memory and people (1.2.64)
+Install the complete Jamiryo Voice custom component and the three-view dashboard (Sohbet, Hafıza, Kişiler). See [setup and privacy](../MEMORY.md).

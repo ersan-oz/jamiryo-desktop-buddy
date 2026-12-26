@@ -9,6 +9,8 @@
 #include "person_seek.h"
 #include "buddy.h"
 #include "audio/microphone.h"
+#include "memory/user_memory.h"
+#include "network/home_assistant.h"
 #include "behavior/idle_sleep.h"
 #include "behavior/presence.h"
 #include "network/gemini_live.h"
@@ -161,6 +163,8 @@ const char *follow_blocked_by()
     if (buddy_idle_snapshot().stage != BuddySleepStage::Awake) return "sleep";
     if (buddy_faces_exclusive_capture()) return "face_enrollment";
     if (buddy_audio_busy()) return "audio";
+    if (buddy_memory_waiting()) return "memory_approval";
+    if (buddy_voice_enrolling()) return "voice_enrollment";
     if (mode != HeadMode::Follow && !routine_window.load()) return "manual_or_startup";
     // Local VAD also reacts to the servo/room. It must not repeatedly abort a
     // correction after its first few pulse steps. Listening/thinking can coexist
@@ -284,7 +288,7 @@ void servo_task(void *)
         // Raw RMS noise is not recognized speech. Briefly wait for actual
         // transcription to finish, without letting room noise block forever.
         const bool person_listening = microphone_interacting() && now - conversation_seen.load() < 1200;
-        const bool person_quiet = !person_listening && !buddy_audio_busy()
+        const bool person_quiet = !person_listening && !buddy_audio_busy() && !buddy_memory_waiting() && !buddy_voice_enrolling()
             && now >= photo_until.load() && !buddy_faces_exclusive_capture();
         const int64_t person_pending = person_pending_until.load();
         if (person_pending) {
@@ -384,7 +388,7 @@ void servo_task(void *)
         scan_active.store(scan.active()); turn_active.store(turn.active());
         if (head.mode() == HeadMode::Routine) {
             const auto phase = routine.phase();
-            const bool quiet = buddy_healthy() && !updating && now >= photo_until.load()
+            const bool quiet = buddy_healthy() && !updating && !buddy_memory_waiting() && !buddy_voice_enrolling() && now >= photo_until.load()
                 && activity() == Activity::Idle && !buddy_ai_output_pending() && !buddy_faces_exclusive_capture();
             const auto plan = routine.update(now, quiet, !head_moving());
             if (plan.move) head.move_to(plan.target, now, plan.duration_ms);
@@ -451,7 +455,7 @@ void servo_task(void *)
         const Activity current = activity();
         const bool presence_mode = (head.mode() == HeadMode::Routine && routine.phase() == RoutinePhase::Hold)
             || head.mode() == HeadMode::Auto;
-        const bool presence_allowed = presence_mode && buddy_healthy() && !updating
+        const bool presence_allowed = presence_mode && buddy_healthy() && !updating && !buddy_memory_waiting() && !buddy_voice_enrolling()
             && now >= photo_until.load() && now >= motion_attention_until.load() && !buddy_faces_exclusive_capture()
             && (current == Activity::Speak || (current == Activity::Idle && !buddy_ai_output_pending()));
         if (head.mode() == HeadMode::Auto) {

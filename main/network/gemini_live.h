@@ -26,6 +26,7 @@ void buddy_ai_note_playback_finished(size_t frames);
 bool buddy_ai_configured();
 bool buddy_ai_ready();
 const char *buddy_ai_model();
+bool buddy_ai_isolated_read();
 struct BuddyAiSnapshot {
     bool ready, conversation_guard, resume_available, conversation_selftest;
     unsigned sessions, recoveries;
@@ -51,7 +52,15 @@ struct BuddyAiSnapshot {
     unsigned usage_prompt_tokens, usage_response_tokens, usage_thought_tokens, empty_transcribed_turns;
     unsigned server_interruptions, interruptions_waiting_reply;
     unsigned silent_keepalives;
-    unsigned completed_audio_inputs, ignored_audio_inputs, oversized_audio_inputs;
+    unsigned completed_audio_inputs, ignored_audio_inputs, oversized_audio_inputs, filtered_notices;
+    unsigned expression_continuations, empty_clip_releases;
+    unsigned topic_updates, topic_restores;
+    unsigned topic_count;
+    unsigned unfinished_retries, unfinished_sent;
+    unsigned tx_failures, setup_failures, voice_tx_failures, wifi_drops;
+    unsigned last_tx_offset, last_voice_tx_ms, last_setup_tx_ms;
+    int last_transport_errno, last_tls_error;
+    const char *last_tx_error;
 };
 BuddyAiSnapshot buddy_ai_snapshot();
 bool buddy_ai_input_allowed();

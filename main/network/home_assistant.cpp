@@ -11,15 +11,18 @@
 #include "home_messenger.h"
 #include "servo/head_servo.h"
 #include "sensors/camera.h"
+#include "sensors/faces.h"
 #include "servo/head_servo.h"
 #include "buddy.h"
 #include "memory/notes.h"
+#include "memory/approval.h"
 #include "audio/microphone.h"
 #include <algorithm>
 #include <atomic>
 #include <cctype>
 #include <cmath>
 #include <cstdio>
+#include <ctime>
 #include <cstdlib>
 #include <cstring>
 #include <new>
@@ -316,13 +319,16 @@ esp_err_t http_event(esp_http_client_event_t *event)
     return ESP_OK;
 }
 cJSON *http(const Profile &profile, const char *path, const char *post, const char *&error,
-            const char *content_type = "application/json", size_t post_size = 0)
+            const char *content_type = "application/json", size_t post_size = 0,
+            char **raw = nullptr, size_t limit = body_limit, const char *face = nullptr)
 {
     char url[384]; std::snprintf(url, sizeof(url), "%s%s", profile.url, path);
-    auto *buffer = static_cast<char *>(heap_caps_calloc(body_limit + 1, 1, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+    auto *buffer = static_cast<char *>(heap_caps_calloc(limit + 1, 1, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
     if (!buffer) { error = "out_of_memory"; return nullptr; }
     Body body{buffer};
-    esp_http_client_config_t settings{}; settings.url = url; settings.timeout_ms = 5000;
+    body.capacity=limit;
+    esp_http_client_config_t settings{}; settings.url = url;
+    settings.timeout_ms = std::strncmp(path,"/api/jamiryo_voice/",19)==0 ? (post?3200:1200) : 5000;
     settings.disable_auto_redirect = true; settings.buffer_size = 512; settings.buffer_size_tx = 1536;
     settings.event_handler = http_event; settings.user_data = &body;
     esp_http_client_handle_t client = esp_http_client_init(&settings);
@@ -333,6 +339,8 @@ cJSON *http(const Profile &profile, const char *path, const char *post, const ch
         bool configured = esp_http_client_set_header(client, "Authorization", authorization) == ESP_OK
             && esp_http_client_set_header(client, "Accept", "application/json") == ESP_OK;
         std::memset(authorization, 0, sizeof(authorization));
+        if (face && *face)
+            configured = configured && esp_http_client_set_header(client,"X-Jamiryo-Face",face)==ESP_OK;
         if (post) {
             configured = configured && esp_http_client_set_method(client, HTTP_METHOD_POST) == ESP_OK
                 && esp_http_client_set_header(client, "Content-Type", content_type) == ESP_OK
@@ -344,14 +352,17 @@ cJSON *http(const Profile &profile, const char *path, const char *post, const ch
         else if (outcome != ESP_OK || body.overflow) error = body.overflow ? "response_too_large" : "connection_failed";
         else if (status != 200 && !(status == 201 && std::strncmp(path, "/api/states/", 12) == 0))
             error = status == 404 ? "endpoint_not_found" : "http_error";
+        else if (raw) { *raw=buffer; buffer=nullptr; }
         else {
             result = cJSON_ParseWithLength(buffer, body.used + 1);
             if (!result) error = "invalid_response";
         }
         esp_http_client_cleanup(client);
     }
-    std::memset(buffer, 0, body_limit + 1); heap_caps_free(buffer); return result;
+    if (buffer) { std::memset(buffer, 0, limit + 1); heap_caps_free(buffer); }
+    return result;
 }
+#include "home_notes.inc"
 #include "home_photo.inc"
 #include "home_messages.inc"
 
@@ -367,7 +378,7 @@ __attribute__((noinline)) char *catalog_payload(const Request &request)
     const int size = std::snprintf(code, sizeof(code),
         "{%% set q = %s | lower %%}{%% set d = %s %%}{%% set o = %d %%}"
         "{%% set ns = namespace(items=[], total=0) %%}{%% for s in states %%}"
-        "{%% if (not d or s.domain == d) and (not q or q in (s.name | lower) or q in s.entity_id) %%}"
+        "{%% if not s.entity_id.startswith('todo.jamiryo_hafiza_') and (not d or s.domain == d) and (not q or q in (s.name | lower) or q in s.entity_id) %%}"
         "{%% if ns.total >= o and ns.total < o + 12 %%}"
         "{%% set ns.items = ns.items + [{'entity_id':s.entity_id,'name':s.name,'domain':s.domain,'state':s.state,"
         "'area':area_name(s.entity_id),'unit':s.attributes.get('unit_of_measurement')}] %%}"
@@ -446,6 +457,10 @@ __attribute__((noinline)) cJSON *execute(const Request &request)
             }
             cJSON_Delete(catalog);
         } else if (!error) error = "out_of_memory";
+    } else if (request.action==Action::Conversation && (strcasestr(request.command,"hafiza")
+        || strcasestr(request.command,"hafıza") || strcasestr(request.command,"jamiryo_haf")
+        || strcasestr(request.command,"jamiryo haf"))) {
+        error="use_memory_approval";
     } else if (request.action == Action::Conversation) {
         auto *payload = cJSON_CreateObject(); cJSON_AddStringToObject(payload, "text", request.command);
         // Omitting agent_id selects HA's built-in default agent across old/new
@@ -552,7 +567,7 @@ bool self_test()
     bool ok = safe_domain("light") && safe_domain("climate") && !safe_domain("light.a/../b")
         && !safe_url("http://host/api") && !safe_url("http://token@host") && !safe_url("http://host:0")
         && !safe_url("http://8.8.8.8:8123") && !safe_url("http://127.0.0.1:8123")
-        && safe_url("http://homeassistant.local:8123") && safe_url("http://10.0.0.10:8123");
+        && safe_url("http://homeassistant.local:8123") && safe_url("http://192.0.2.10:8123");
     Request request;
     for (const char *wire : {"{}", "{\"domain\":\"light\",\"query\":\"salon\",\"offset\":12}"}) {
         auto *root = cJSON_Parse(wire); ok &= parse_request(root, request); cJSON_Delete(root);
@@ -591,7 +606,7 @@ bool storage_test()
     new (first) Database; new (loaded) Database;
     new (profile_buffer) Profile; auto &profile = *profile_buffer;
     std::strcpy(profile.ssid, "diagnostic-not-a-real-network");
-    std::strcpy(profile.url, "http://10.0.0.10:8123"); std::strcpy(profile.token, "diagnostic-not-a-real-token");
+    std::strcpy(profile.url, "http://192.0.2.10:8123"); std::strcpy(profile.token, "diagnostic-not-a-real-token");
     std::strcpy(profile.gemini_key, "diagnostic-not-a-real-ai-key");
     bool ok = true;
     for (unsigned i = 0; i < capacity; ++i) {
@@ -939,6 +954,21 @@ bool portal_test()
 }
 }
 
+bool buddy_home_has_memory_profile() { return home_notes::bound; }
+bool buddy_voice_and_face() { return home_notes::joint.load() && buddy_voice_scope(); }
+unsigned buddy_voice_scope() { return home_notes::speaker.load(); }
+bool buddy_voice_enrolling() { return now_ms()<home_notes::quiet_until.load(); }
+unsigned buddy_voice_identify(const unsigned char *pcm,size_t bytes,bool &sample) {
+    return home_notes::identify(pcm,bytes,sample);
+}
+bool buddy_home_memory_call(const char *action,const char *key,const char *value,
+                            bool explicit_request,unsigned offset,cJSON *result,unsigned speaker)
+{
+    if (!speaker || speaker != buddy_voice_scope()) return false;
+    home_notes::select_speaker(speaker);
+    return home_notes::run(action,key,value,explicit_request,offset,result);
+}
+void buddy_home_memory_status(cJSON *target) { home_notes::report(target); buddy_memory_report(target); }
 bool buddy_home_start(BuddyMemoryReply reply, const char *legacy_key)
 {
     photo_trace_init();
@@ -967,6 +997,7 @@ bool buddy_home_start(BuddyMemoryReply reply, const char *legacy_key)
     // separate namespace, then delete them. Never touch the user's profiles.
     if (storage_ready && verifying_update) profiles_selftest &= storage_test();
     if (!profiles_selftest) return false;
+    home_notes::bind_boot_profile();
     nvs_handle_t handle;
     uint8_t mac[6]; esp_read_mac(mac, ESP_MAC_WIFI_SOFTAP);
     std::snprintf(ap_ssid, sizeof(ap_ssid), "Jamiryo-%02X%02X%02X", mac[3], mac[4], mac[5]);

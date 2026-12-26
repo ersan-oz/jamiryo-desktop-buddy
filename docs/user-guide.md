@@ -98,6 +98,8 @@ is not replayed automatically. [Connection details](live-audio.md).
 
 ## Memory and faces
 
+With 1.2.64, the People tab links enrolled voices to local faces and per-person HA notes. See [enrollment and privacy](../home-assistant/MEMORY.md).
+
 Explicitly ask Jamiryo to remember or forget a simple fact/preference. Do not
 use it as the only copy of important information. Notes are bounded persistent
 context, not model training. A new cloud session may lose immediate conversation

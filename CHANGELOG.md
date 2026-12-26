@@ -1,3 +1,13 @@
+## 1.2.64-public1
+
+- Live voice recovery and conversational context across reconnects.
+- Explicit Home Assistant message input and protection against stale read-aloud requests.
+- Per-person Local To-do memory with automatic learning, pause and confirmed deletion.
+- Local speaker matching, consented enrollment, profile management and face linking.
+- Complete three-view dashboard and bilingual setup documentation.
+- Public model provenance and privacy audit; no personal recordings or credentials.
+- Hardware pairing of the combined voice and face feature remains to be confirmed.
+
 # Changelog
 
 ## 1.2.45-public1 - 7 December 2026

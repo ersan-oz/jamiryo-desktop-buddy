@@ -1,0 +1,16 @@
+{
+  "domain": "jamiryo_voice",
+  "name": "Jamiryo Voice",
+  "codeowners": [],
+  "config_flow": true,
+  "dependencies": [
+    "http",
+    "frontend"
+  ],
+  "documentation": "https://github.com/ersan-oz/jamiryo-desktop-buddy",
+  "iot_class": "local_push",
+  "requirements": [
+    "numpy==2.3.2"
+  ],
+  "version": "1.2.0"
+}

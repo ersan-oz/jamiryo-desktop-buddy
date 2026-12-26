@@ -41,8 +41,8 @@ class HomeSetupTests(unittest.TestCase):
             self.assertEqual(set(actions(dashboard)), {'script.'+script_id})
             self.assertEqual(dashboard['views'][0]['path'],'sohbet')
             draft_group=dashboard['views'][0]['cards'][0]['cards']
-            self.assertEqual(len(draft_group[1]['entities']),2)
-            self.assertEqual(draft_group[2]['type'],'button')
+            self.assertEqual(draft_group[1]['type'],'button')
+            self.assertEqual(draft_group[1]['tap_action']['action'],'more-info')
 
     def test_status_and_reply_source_are_explained(self):
         for board in [DASHBOARD,TR_DASHBOARD]:
@@ -56,14 +56,14 @@ class HomeSetupTests(unittest.TestCase):
         for script, labels in [(SCRIPT,MODES),(TR_SCRIPT,{'Jamiryo’ya sor':'ask','Evde sesli okut':'say','Fotoğraf gönder':'photo'})]:
             code=script['sequence'][0]['variables']['send_mode']
             for label, expected in labels.items():
-                self.assertEqual(env.from_string(code).render(states=lambda _:label),expected)
+                self.assertEqual(env.from_string(code).render(mode=expected),expected)
 
     def test_bundle_has_only_installation_files(self):
         with tempfile.TemporaryDirectory() as tmp:
             path=Path(tmp)/'setup.zip'
             subprocess.run([sys.executable,str(ROOT/'scripts/ha_message_bundle.py'),'--bundle',str(path)],check=True,capture_output=True)
             with zipfile.ZipFile(path) as z:
-                self.assertEqual(len(z.namelist()),12)
+                self.assertEqual(len(z.namelist()),28)
                 self.assertTrue(all(not n.startswith('/') and '..' not in Path(n).parts for n in z.namelist()))
                 self.assertFalse(any(n.endswith(('.dpapi','.bin','.pdf','.log')) for n in z.namelist()))
                 text=z.read('home-assistant/README.md').decode('utf-8')

@@ -28,36 +28,46 @@
   "script": {
     "jamiryo_send": {
       "alias": "Send to Jamiryo",
-      "description": "Send a question, spoken message or single-photo request from a phone.",
+      "description": "Send a question, read-aloud message, photo or head command.",
       "icon": "mdi:robot-happy-outline",
       "mode": "single",
       "max_exceeded": "silent",
       "fields": {
         "mode": {
           "name": "Action",
+          "required": true,
+          "default": "ask",
           "selector": {
             "select": {
               "options": [
-                "ask",
-                "say",
-                "photo",
-                "head"
+                {
+                  "label": "Ask Jamiryo",
+                  "value": "ask"
+                },
+                {
+                  "label": "Read aloud at home",
+                  "value": "say"
+                }
               ]
             }
           }
         },
         "message": {
           "name": "Message",
+          "description": "Enter a new message, up to 140 characters.",
+          "required": true,
           "selector": {
-            "text": {}
+            "text": {
+              "multiline": true
+            }
           }
         }
       },
       "sequence": [
         {
           "variables": {
-            "send_mode": "{{ mode | default({'Ask Jamiryo':'ask','Read aloud at home':'say','Send photo':'photo'}.get(states('input_select.jamiryo_mode'),'ask')) }}",
-            "send_text": "T:{{ message | default(states('input_text.jamiryo_message')) | string | trim }}",
+            "send_mode": "{{ mode | default('ask') }}",
+            "send_text": "T:{{ message | default('') | string | trim }}",
             "request_id": "m{{ utcnow().strftime('%Y%m%d%H%M%S%f') }}",
             "previous": "{{ states('input_text.jamiryo_inbox')[3:] | from_json({}) }}"
           }
@@ -71,7 +81,7 @@
           ],
           "then": [
             {
-              "stop": "Jamiryo is offline. Check its power and home Wi-Fi connection.",
+              "stop": "Request cannot be sent. Check connection, pending requests, selected action and message length.",
               "error": true
             }
           ]
@@ -85,7 +95,7 @@
           ],
           "then": [
             {
-              "stop": "Wait for the current request to finish.",
+              "stop": "Request cannot be sent. Check connection, pending requests, selected action and message length.",
               "error": true
             }
           ]
@@ -99,7 +109,7 @@
           ],
           "then": [
             {
-              "stop": "The previous request has not been received yet; wait briefly.",
+              "stop": "Request cannot be sent. Check connection, pending requests, selected action and message length.",
               "error": true
             }
           ]
@@ -108,12 +118,12 @@
           "if": [
             {
               "condition": "template",
-              "value_template": "{{ send_mode not in ['ask','say','photo','head'] or (send_mode not in ['photo','head'] and not (send_text[2:] | trim)) or (send_mode == 'head' and send_text[2:] not in ['left','center','right']) }}"
+              "value_template": "{{ send_mode not in ['ask','say','photo','head'] or (send_mode != 'photo' and not (send_text[2:] | trim)) or (send_mode == 'head' and send_text[2:] not in ['left','center','right']) }}"
             }
           ],
           "then": [
             {
-              "stop": "Enter a message or select Send photo.",
+              "stop": "Request cannot be sent. Check connection, pending requests, selected action and message length.",
               "error": true
             }
           ]
@@ -122,12 +132,12 @@
           "if": [
             {
               "condition": "template",
-              "value_template": "{{ send_mode == 'head' and (state_attr('sensor.jamiryo_messenger','head_controls') != true or state_attr('sensor.jamiryo_messenger','head_available') != true) }}"
+              "value_template": "{{ send_mode == 'head' and not state_attr('sensor.jamiryo_messenger','head_controls') }}"
             }
           ],
           "then": [
             {
-              "stop": "Head controls need firmware 1.2.17 or newer and an available servo.",
+              "stop": "Request cannot be sent. Check connection, pending requests, selected action and message length.",
               "error": true
             }
           ]
@@ -146,7 +156,7 @@
           ],
           "then": [
             {
-              "stop": "The message is too long; shorten it and try again.",
+              "stop": "Request cannot be sent. Check connection, pending requests, selected action and message length.",
               "error": true
             }
           ]

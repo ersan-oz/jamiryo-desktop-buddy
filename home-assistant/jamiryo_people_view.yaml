@@ -1,0 +1,10 @@
+{
+  "title": "Kişiler",
+  "path": "kisiler",
+  "type": "masonry",
+  "cards": [
+    {
+      "type": "custom:jamiryo-people"
+    }
+  ]
+}

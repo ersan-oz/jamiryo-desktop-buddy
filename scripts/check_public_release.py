@@ -1,5 +1,6 @@
 """Audit publishable Git files without printing matched private values."""
 import argparse
+import hashlib
 from pathlib import Path
 import re
 import struct
@@ -61,6 +62,8 @@ def audit_blob(name, data):
         if offset != len(data):
             findings.append((0, 'invalid PNG length'))
         return findings
+    if name == 'home-assistant/custom_components/jamiryo_voice/encoder.npz':
+        return findings if hashlib.sha256(data).hexdigest() == '3768ed8638e0e8a860468c0181538c0ea88047e1c604056d8c539ee216231313' else findings + [(0, "unapproved model weights")]
     try:
         text = data.decode('utf-8-sig')
     except UnicodeError:

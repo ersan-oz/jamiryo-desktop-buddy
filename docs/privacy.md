@@ -26,7 +26,9 @@ reviewed mesh paths are accepted by the public-file checker.
 | Selected visual frames | Explicit visual requests, enabled scene observations and eligible object-based idle conversations send selected images to Google. Local camera buffers are temporary RAM. |
 | Motion attention | Coarse luminance differences in temporary RAM; the tracker itself sends no images to cloud services. |
 | Face feature vectors | Local NVS. Enrollment is opt-in; there are no pre-enrolled people in the repository. |
-| Face labels and explicit notes | Stored locally; selected labels/notes can become cloud conversation context. |
+| Face labels | Device storage; selected labels may become cloud context. |
+| Voice profiles and face links | Home Assistant stores embeddings, aliases and salted face handles; normal speech may also go to Gemini. |
+| Personal notes | Separate Home Assistant Local To-do lists; selected notes may become cloud context. |
 | Requested phone photo | Uploaded to HA's `media/local/jamiryo` area using a device-specific latest filename, then linked by a phone notification. HA and phone caches/backups may retain it. |
 | Remote panel requests/replies | HA helpers, sensor attributes, history/backups and notification services can retain them. AI questions/read-aloud text also go to Google. |
 
@@ -73,3 +75,7 @@ Do not upload `.local`, `.env`, DPAPI files, NVS/flash dumps, face profiles or r
 logs. If a real key has already been published, revoke/rotate it first: deleting
 a visible file does not remove copies in Git history, forks or caches. See
 [GitHub's sensitive-data guidance](https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/removing-sensitive-data-from-a-repository).
+
+## Personal memory and biometric profiles
+
+See [storage, limitations and enrollment](../home-assistant/MEMORY.md). Home Assistant administrators manage profiles. Voice match gates personal memory; conflicting face matches block it. The recognizers do not perform liveness checks. Never publish a running server configuration or device partitions.

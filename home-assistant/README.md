@@ -7,9 +7,13 @@ one dedicated dashboard. Repeat once for each different HA server.
 ![Two separate setup steps and the message panel](../docs/assets/home-assistant-setup.svg)
 
 Illustration with generic examples, not a live household screenshot. No HACS,
-MQTT broker or custom integration is required. This folder contains the English
+MQTT broker is required. The People view requires the bundled Jamiryo Voice integration. This folder contains the English
 set. For Turkish labels use [the matching Turkish set](tr/README.md); do not mix
-their mode labels or script IDs. Public source snapshot: **1.2.14-public1**.
+their mode labels or script IDs. Public source snapshot: **1.2.64-public1**.
+
+## Install Jamiryo Voice for the full dashboard
+
+Copy the bundled custom_components/jamiryo_voice directory into /config/custom_components on the HA server, restart Core and add Jamiryo Voice in Settings → Devices & services. Follow [personal memory setup](MEMORY.md). The People card currently uses Turkish labels.
 
 ## 1. Configure the robot's home profile
 
@@ -108,8 +112,7 @@ For voice control of home devices, separately expose intended entities to
 | Photo | Request photo; no text needed | New notification arrives and its expanded image is visible |
 | Away from home | Open HA through your configured Tailscale/private access | Dashboard and authenticated media both load |
 
-Save the draft by pressing Enter/Done or leaving the field. **Send message** is
-the only send button for the draft; **Request photo** is a separate shortcut.
+Open **Write and send message**, enter a fresh message in the form and run the script. **Request photo** is a separate shortcut.
 On phones the status/reply may appear below the form. Template labels are English,
 while default robot speech and many firmware phrases remain Turkish.
 
@@ -175,3 +178,7 @@ Official references: [helpers](https://www.home-assistant.io/integrations/input_
 or Gemini call. Existing installations must update the send script and dashboard
 together; see [head controls](head-controls.md). Helpers and dropdown options stay
 the same. A direction command holds for about 20 seconds before automatic motion resumes.
+
+
+## Personal memory and people (1.2.64)
+Install the complete Jamiryo Voice custom component and the three-view dashboard (Sohbet, Hafıza, Kişiler). See [setup and privacy](MEMORY.md).

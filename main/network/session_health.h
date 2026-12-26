@@ -3,8 +3,48 @@
 #include <cstdint>
 
 namespace live_health {
+// An eye update never asks for more conversation. Only the two fixed
+// one-line events can need a continuation if the model sent eyes alone.
+constexpr bool continue_fixed_line(bool greeting, bool pickup, bool audible)
+{
+    return !audible && (greeting || pickup);
+}
+static_assert(continue_fixed_line(true,false,false)
+    && continue_fixed_line(false,true,false)
+    && !continue_fixed_line(false,false,false)
+    && !continue_fixed_line(true,false,true)
+    && !continue_fixed_line(false,true,true));
+// Give a non-blocking eye update a chance to arrive alongside speech.
+// Only one continuation per clip, and never after silence was requested.
+constexpr bool resume_expression(bool waiting, bool audio, bool ignored, bool continued)
+{
+    return waiting && !audio && !ignored && !continued;
+}
+constexpr bool finished_empty(int64_t now, int64_t boundary, bool waiting, bool active)
+{
+    return waiting && !active && boundary>0 && now-boundary>=3500;
+}
+static_assert(resume_expression(true,false,false,false)
+    && !resume_expression(true,true,false,false)
+    && !resume_expression(true,false,true,false)
+    && !resume_expression(true,false,false,true)
+    && !resume_expression(false,false,false,false));
+static_assert(!finished_empty(4499,1000,true,false)
+    && finished_empty(4500,1000,true,false)
+    && !finished_empty(5000,1000,true,true)
+    && !finished_empty(5000,1000,false,false)
+    && !finished_empty(5000,0,true,false));
 constexpr int64_t reply_timeout_ms = 20000;
-constexpr int64_t renewal_age_ms = 6 * 60 * 1000;
+// A peer closed the socket before minute six and then rejected resumption.
+// Rotate during a quiet gap, leaving room for a follow-up to the last reply.
+constexpr int64_t renewal_age_ms = 4 * 60 * 1000;
+constexpr bool renewal_gap(int64_t now, int64_t last_input, int64_t last_reply)
+{
+    const auto latest = std::max(last_input,last_reply);
+    return latest<=0 || now-latest>=15000;
+}
+static_assert(renewal_gap(241000,0,0) && !renewal_gap(241000,240000,0)
+    && !renewal_gap(241000,200000,227000) && renewal_gap(241000,200000,226000));
 constexpr bool microphone_turn_allowed(bool ready, bool output_pending, bool recognized_reply_wait)
 {
     return ready && !output_pending && !recognized_reply_wait;

@@ -28,36 +28,46 @@
   "script": {
     "jamiryo_gonder": {
       "alias": "Jamiryo gönder",
-      "description": "Telefondan soru, sesli mesaj veya tek fotoğraf isteği gönderir.",
+      "description": "Telefondan mesaj, fotoğraf veya yerel kafa yönü komutu gönderir.",
       "icon": "mdi:robot-happy-outline",
       "mode": "single",
       "max_exceeded": "silent",
       "fields": {
         "mode": {
           "name": "İşlem",
+          "required": true,
+          "default": "ask",
           "selector": {
             "select": {
               "options": [
-                "ask",
-                "say",
-                "photo",
-                "head"
+                {
+                  "label": "Jamiryo’ya sor",
+                  "value": "ask"
+                },
+                {
+                  "label": "Evde sesli okut",
+                  "value": "say"
+                }
               ]
             }
           }
         },
         "message": {
           "name": "Mesaj",
+          "description": "Yeni mesajını buraya yaz; en fazla 140 karakter.",
+          "required": true,
           "selector": {
-            "text": {}
+            "text": {
+              "multiline": true
+            }
           }
         }
       },
       "sequence": [
         {
           "variables": {
-            "send_mode": "{{ mode | default({'Jamiryo’ya sor':'ask','Evde sesli okut':'say','Fotoğraf gönder':'photo'}.get(states('input_select.jamiryo_mode'),'ask')) }}",
-            "send_text": "T:{{ message | default(states('input_text.jamiryo_message')) | string | trim }}",
+            "send_mode": "{{ mode | default('ask') }}",
+            "send_text": "T:{{ message | default('') | string | trim }}",
             "request_id": "m{{ utcnow().strftime('%Y%m%d%H%M%S%f') }}",
             "previous": "{{ states('input_text.jamiryo_inbox')[3:] | from_json({}) }}"
           }
@@ -108,7 +118,7 @@
           "if": [
             {
               "condition": "template",
-              "value_template": "{{ send_mode not in ['ask','say','photo','head'] or (send_mode not in ['photo','head'] and not (send_text[2:] | trim)) or (send_mode == 'head' and send_text[2:] not in ['left','center','right']) }}"
+              "value_template": "{{ send_mode not in ['ask','say','photo','head'] or (send_mode != 'photo' and not (send_text[2:] | trim)) or (send_mode == 'head' and send_text[2:] not in ['left','center','right']) }}"
             }
           ],
           "then": [
@@ -122,12 +132,12 @@
           "if": [
             {
               "condition": "template",
-              "value_template": "{{ send_mode == 'head' and (state_attr('sensor.jamiryo_messenger','head_controls') != true or state_attr('sensor.jamiryo_messenger','head_available') != true) }}"
+              "value_template": "{{ send_mode == 'head' and not state_attr('sensor.jamiryo_messenger','head_controls') }}"
             }
           ],
           "then": [
             {
-              "stop": "Yön tuşları için 1.2.17 veya yeni yazılım ve kullanılabilir servo gerekir.",
+              "stop": "Robotun kafa tuşları için yazılım güncellemesi gerekiyor.",
               "error": true
             }
           ]

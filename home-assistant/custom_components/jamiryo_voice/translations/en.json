@@ -1,0 +1,43 @@
+{
+  "title": "Jamiryo Voice",
+  "config": {
+    "step": {
+      "user": {
+        "title": "Jamiryo Voice",
+        "description": "Jamiryo konuşma örneklerini ev ağındaki Home Assistant’a gönderir. Ses profili oluşturmak için kurulumdan sonra Yapılandır’ı aç. Her kişi için kendi iznini al."
+      }
+    },
+    "abort": {
+      "already_configured": "Jamiryo Voice zaten kurulu."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Ses profilleri",
+        "description": "**{state}** · {count}\n\n{profiles}\n\nKayıt başlatmak için ev numarasıyla bir takma ad gir ve onayı işaretle. Sonraki 150 saniye içinde yalnızca kayıt olacak kişi Jamiryo’ya üç farklı cümle söylesin. Her cümle 4–5 saniye sürsün, arada iki saniye bekle. Durumu görmek için Yapılandır'ı yeniden aç. Ses dosyası tutulmaz. Sayısal ses profili bu sunucuda saklanır.",
+        "data": {
+          "action": "İşlem",
+          "home": "Jamiryo ev profili",
+          "alias": "Takma ad",
+          "consent": "Sesimin bu evde tanınması ve profilimin saklanması için izin veriyorum."
+        }
+      },
+      "forget": {
+        "title": "Ses profilini kaldır",
+        "description": "Seçilen ses profili silinir. Kişinin not listesi Home Assistant’ta kalır. Yeni kayıt eski notları devralmaz.",
+        "data": {
+          "key": "Kaldırılacak profil"
+        }
+      }
+    },
+    "error": {
+      "consent": "Geçerli bir takma ad ve kişinin onayı gerekli.",
+      "duplicate": "Ad kullanılıyor, başka bir kayıt sürüyor veya kapasite dolu."
+    },
+    "abort": {
+      "empty": "Henüz profil yok.",
+      "offline": "Entegrasyonu başlatıp yeniden dene."
+    }
+  }
+}

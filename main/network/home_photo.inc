@@ -199,7 +199,7 @@ bool notification_test()
     // Startup runs on IDF's small main stack; keep the profile fixture in PSRAM.
     auto *p = static_cast<Profile *>(heap_caps_calloc(1, sizeof(Profile), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
     if (!p) return false;
-    std::strcpy(p->name, "Ev"); std::strcpy(p->url, "http://10.0.0.10:8123");
+    std::strcpy(p->name, "Ev"); std::strcpy(p->url, "http://192.0.2.10:8123");
     PhoneRecord record; std::strcpy(record.name, p->name); std::strcpy(record.url, p->url); std::strcpy(record.service, "mobile_app_phone");
     ok &= valid_phone_record(record, *p); std::strcpy(p->url, "http://10.0.0.1:8123"); ok &= !valid_phone_record(record, *p);
     std::memset(record.service, 'a', sizeof(record.service)); ok &= !valid_phone_record(record, *p);

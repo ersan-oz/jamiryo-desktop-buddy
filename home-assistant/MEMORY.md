@@ -1,0 +1,11 @@
+# Personal memory and people
+
+Requires firmware 1.2.64 and Jamiryo Voice 1.2.0. Copy the complete custom_components/jamiryo_voice directory (including encoder.npz and people-card.js) to the new HA server's /config/custom_components directory, restart Core, then add Jamiryo Voice via Settings > Devices & services. Use an administrator account. Install the complete dashboard and its helpers and script from the setup guide. The People card currently uses Turkish labels.
+
+Open People and add a person with their consent. Select the active home slot, enter an alias, and speak three distinct 4–5 second sentences within 150 seconds. The first recognized turn creates a separate Local To-do list. Durable first-person preferences can be saved automatically. The list contains a pause-learning control. Explicit deletion requires confirmation. Each home's profiles and notes are independent.
+
+To link a face, first register a face directly on the robot, then choose Yüzü bağla (Link face) in the appropriate person card. Consent and start the 90-second pairing window. Face the camera alone at 30–50 cm and speak a full sentence. The robot checks multiple local frames and HA checks the enrolled voice. Matching results corroborate identity, contradictory matches block personal memory, and a missing face allows voice-only use. Unlinking preserves the local face and voice profiles. A new face enrollment requires linking again.
+
+Voice embeddings remain on the HA server. Face templates remain in device storage. A per-home salted face handle links the two. Audio is processed on the home server for recognition; normal conversations use Gemini Live. No raw enrollment recording is intentionally persisted. Notes may be included in cloud responses. Face/voice recognition has false accepts and rejects, and does not implement liveness or speaker localization. TV, replayed audio and background conversations may defeat filtering. Use a trusted network, especially when HA uses HTTP. Do not share tokens, notes or biometric stores. Enroll anew in each home.
+
+The encoder weights are regenerated from the pinned Resemblyzer 0.1.4 distribution; the included license applies. See [Turkish instructions](tr/HAFIZA.md).

@@ -122,7 +122,9 @@ bool self_test()
     auto *result = static_cast<BuddyMessageResult *>(heap_caps_calloc(1, sizeof(BuddyMessageResult), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
     if (result) {
         std::strcpy(request->id, "20261026000123456789"); std::strcpy(request->text, "fixture"); request->mode = BuddyMessageMode::Say;
-        ok &= !buddy_messenger_pending() && buddy_messenger_queue(*request) && buddy_messenger_pending()
+        ok &= !buddy_messenger_pending() && !buddy_messenger_owns(request->id)
+            && buddy_messenger_queue(*request) && buddy_messenger_pending() && buddy_messenger_owns(request->id)
+            && !buddy_messenger_owns("m20261210120000000001")
             && !buddy_messenger_queue(*request) && buddy_messenger_take(*request)
             && buddy_messenger_reading() && buddy_messenger_generating();
         // An empty realtime boundary may arrive after the text prompt. It must
@@ -133,7 +135,7 @@ bool self_test()
         ok &= buddy_messenger_pending() && !buddy_messenger_result(*result, false) && buddy_messenger_result(*result, true)
             && same(result->text, "Şimdi hazır.") && result->audio && !result->error[0];
         buddy_messenger_release();
-        ok &= !buddy_messenger_pending();
+        ok &= !buddy_messenger_pending() && !buddy_messenger_owns(request->id);
         // A read-aloud job with only text is not a successful spoken delivery.
         ok &= buddy_messenger_queue(*request) && buddy_messenger_take(*request);
         buddy_messenger_text("Audio missing fixture"); buddy_messenger_complete();
@@ -166,6 +168,13 @@ bool self_test()
         buddy_messenger_text("Playback fixture"); buddy_messenger_audio(); buddy_messenger_complete();
         data->since = now_ms() - 90001;
         ok &= buddy_messenger_result(*result, false) && same(result->error, "playback_timeout");
+        buddy_messenger_release(); ok &= !buddy_messenger_pending();
+        // A socket failure while buffered playback is still finishing must
+        // not be presented as a successful read or leak its audio into a job.
+        ok &= buddy_messenger_queue(*request) && buddy_messenger_take(*request);
+        buddy_messenger_text("Finishing fixture"); buddy_messenger_audio(); buddy_messenger_complete();
+        buddy_messenger_fail("connection_lost");
+        ok &= buddy_messenger_result(*result,true) && same(result->error,"connection_lost");
         buddy_messenger_release(); ok &= !buddy_messenger_pending();
         data->accepted = data->completed = data->failures = 0;
         data->empty_boundaries = 0;
@@ -239,6 +248,13 @@ bool buddy_messenger_reading()
     xSemaphoreTake(lock, portMAX_DELAY); bool value = data->phase == Phase::Active && data->request.mode == BuddyMessageMode::Say;
     xSemaphoreGive(lock); return value;
 }
+bool buddy_messenger_owns(const char *request_id)
+{
+    if (!data || !lock || !request_id || !*request_id) return false;
+    xSemaphoreTake(lock,portMAX_DELAY);
+    const bool owned = data->phase != Phase::Idle && same(data->request.id,request_id);
+    xSemaphoreGive(lock); return owned;
+}
 void buddy_messenger_text(const char *text)
 {
     if (!data || !text) return;
@@ -276,7 +292,9 @@ bool buddy_messenger_complete()
 void buddy_messenger_fail(const char *reason)
 {
     if (!data) return;
-    xSemaphoreTake(lock, portMAX_DELAY); if (data->phase == Phase::Active) fail_locked(reason); xSemaphoreGive(lock);
+    xSemaphoreTake(lock, portMAX_DELAY);
+    if (data->phase == Phase::Active || data->phase == Phase::Finishing) fail_locked(reason);
+    xSemaphoreGive(lock);
 }
 bool buddy_messenger_result(BuddyMessageResult &r, bool output_idle)
 {

@@ -19,6 +19,7 @@
 #include "esp_ota_ops.h"
 #include "esp_random.h"
 #include "esp_timer.h"
+#include "esp_wifi.h"
 #include "esp_system.h"
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
@@ -240,6 +241,7 @@ esp_err_t status(httpd_req_t *request)
     cJSON_AddBoolToObject(homes, "gemini_configured", home.gemini_configured);
     cJSON_AddNumberToObject(homes, "schema", home.schema); cJSON_AddNumberToObject(homes, "count", home.profiles);
     cJSON_AddNumberToObject(homes, "worker_stack_min_bytes", home.worker_stack_min_bytes);
+    buddy_home_memory_status(cJSON_AddObjectToObject(root,"home_memory"));
     const auto last_photo = buddy_home_photo_snapshot(); auto *photo_diag = cJSON_AddObjectToObject(root,"home_photo");
     cJSON_AddBoolToObject(photo_diag,"active",last_photo.active);
     cJSON_AddStringToObject(photo_diag,"phase",last_photo.phase);
@@ -252,6 +254,8 @@ esp_err_t status(httpd_req_t *request)
     cJSON_AddNumberToObject(photo_diag,"previous_stack_min_bytes",last_photo.previous_stack_min);
     cJSON_AddNumberToObject(photo_diag,"previous_internal_heap_free",last_photo.previous_heap_free);
     const auto messages = buddy_messenger_snapshot(); auto *messenger = cJSON_AddObjectToObject(root, "messenger");
+    cJSON_AddStringToObject(messenger,"say_transport","isolated_live_session");
+    cJSON_AddBoolToObject(messenger,"isolated_read_active",buddy_ai_isolated_read());
     cJSON_AddBoolToObject(messenger, "available", messages.available); cJSON_AddBoolToObject(messenger, "selftest_pass", messages.selftest);
     cJSON_AddStringToObject(messenger, "phase", messages.phase); cJSON_AddNumberToObject(messenger, "accepted", messages.accepted);
     cJSON_AddNumberToObject(messenger, "completed", messages.completed); cJSON_AddNumberToObject(messenger, "failures", messages.failures);
@@ -365,6 +369,28 @@ esp_err_t status(httpd_req_t *request)
     cJSON_AddNumberToObject(chat,"completed_audio_inputs",ai.completed_audio_inputs);
     cJSON_AddNumberToObject(chat,"ignored_audio_inputs",ai.ignored_audio_inputs);
     cJSON_AddNumberToObject(chat,"oversized_audio_inputs",ai.oversized_audio_inputs);
+    cJSON_AddNumberToObject(chat,"filtered_notices",ai.filtered_notices);
+    cJSON_AddNumberToObject(chat,"expression_continuations",ai.expression_continuations);
+    cJSON_AddNumberToObject(chat,"empty_clip_releases",ai.empty_clip_releases);
+    cJSON_AddNumberToObject(chat,"topic_updates",ai.topic_updates);
+    cJSON_AddNumberToObject(chat,"topic_restores",ai.topic_restores);
+    cJSON_AddBoolToObject(chat,"topic_available",ai.topic_count>0);
+    cJSON_AddNumberToObject(chat,"topic_count",ai.topic_count);
+    auto *tx = cJSON_AddObjectToObject(chat,"transport");
+    int rssi = 0;
+    if (esp_wifi_sta_get_rssi(&rssi) == ESP_OK) cJSON_AddNumberToObject(tx,"rssi_dbm",rssi);
+    cJSON_AddNumberToObject(tx,"wifi_drops",ai.wifi_drops);
+    cJSON_AddNumberToObject(tx,"tx_failures",ai.tx_failures);
+    cJSON_AddNumberToObject(tx,"setup_failures",ai.setup_failures);
+    cJSON_AddNumberToObject(tx,"voice_failures",ai.voice_tx_failures);
+    cJSON_AddNumberToObject(tx,"unfinished_retries",ai.unfinished_retries);
+    cJSON_AddNumberToObject(tx,"unfinished_sent",ai.unfinished_sent);
+    cJSON_AddNumberToObject(tx,"voice_ms",ai.last_voice_tx_ms);
+    cJSON_AddNumberToObject(tx,"setup_ms",ai.last_setup_tx_ms);
+    cJSON_AddStringToObject(tx,"last_error",ai.last_tx_error);
+    cJSON_AddNumberToObject(tx,"failed_after_bytes",ai.last_tx_offset);
+    cJSON_AddNumberToObject(tx,"socket_errno",ai.last_transport_errno);
+    cJSON_AddNumberToObject(tx,"tls_error",ai.last_tls_error);
     cJSON_AddStringToObject(chat,"input_pause_reason",!ai.ready ? "connection"
         : ai.reply_wait_ms>0 ? "awaiting_recognized_reply"
         : ai.output_pending ? "model_output_or_tool"
@@ -376,6 +402,10 @@ esp_err_t status(httpd_req_t *request)
     cJSON_AddNumberToObject(microphone,"gate_rms",mic.gate_rms);
     cJSON_AddNumberToObject(microphone,"onsets",mic.onsets);
     cJSON_AddNumberToObject(microphone,"qualified_turns",mic.qualified_turns);
+    cJSON_AddNumberToObject(microphone,"rejected_noise",mic.rejected_noise);
+    cJSON_AddNumberToObject(microphone,"rejected_motor",mic.rejected_motor);
+    cJSON_AddNumberToObject(microphone,"last_clear_blocks",mic.last_clear_blocks);
+    cJSON_AddNumberToObject(microphone,"last_voiced_blocks",mic.last_voiced_blocks);
     cJSON_AddNumberToObject(microphone,"read_errors",mic.read_errors);
     cJSON_AddNumberToObject(microphone,"sample_age_ms",mic.sample_age_ms);
     cJSON_AddNumberToObject(chat, "context_trigger_tokens", conversation_policy::context_trigger_tokens);

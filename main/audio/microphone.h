@@ -9,6 +9,7 @@ bool microphone_interacting();
 struct BuddyMicrophoneSnapshot {
     bool ready, active;
     unsigned rms, gate_rms, onsets, qualified_turns, read_errors;
+    unsigned rejected_noise, rejected_motor, last_clear_blocks, last_voiced_blocks;
     int64_t sample_age_ms;
 };
 BuddyMicrophoneSnapshot microphone_snapshot();
